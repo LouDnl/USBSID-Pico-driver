@@ -46,6 +46,13 @@ import java.util.stream.Collectors;
 
 public class Config /* implements IConfig */ {
 
+  /** Length of the CLONE_CAPS reply. */
+  public static final int CLONE_CAPS_LEN = 8;
+  /** Firmware version integer from which batch READ exists, 81 = 0.8.1. */
+  public static final int FW_VERSION_BATCH_READ = 81;
+  /** Maximum register count of one batch READ. */
+  public static final int MAX_BATCH_READ = 63;
+
   public enum CLK {
     DEFAULT(1000000),  /* 1 MHz     = 1 us */
     PAL(985248),       /* 0.985 MHz = 1.014973 us */
@@ -137,6 +144,9 @@ public class Config /* implements IConfig */ {
     STOP_TESTS((byte)0x59),  /* Interrupt any running SID tests */
     DETECT_CLONES((byte)0x5A),  /* Detect clone SID types */
     AUTO_DETECT((byte)0x5B),  /* Run auto detection routine (fallback/workaround for rp2350 bug) */
+    CLONE_SET_SIDTYPE((byte)0x5C),  /* Byte 2 = socket 1/2, byte 3 = SID 1/2, byte 4 = SIDType, byte 5 = variant, 4 byte reply {CloneStatus, type, variant, persisted} */
+    CLONE_SYNC((byte)0x5D),  /* Byte 2 = socket mask, bit 0 socket 1, bit 1 socket 2, 0 = both, 4 byte reply {CloneStatus S1 SID1, S1 SID2, S2 SID1, S2 SID2} */
+    CLONE_CAPS((byte)0x5E),  /* Byte 2 = socket 1/2, byte 3 = SID 1/2, 8 byte reply, see CLONE_CAPS reply layout */
 
     LOAD_MIDI_STATE((byte)0x60),
     SAVE_MIDI_STATE((byte)0x61),
@@ -144,6 +154,7 @@ public class Config /* implements IConfig */ {
 
     USBSID_VERSION((byte)0x80),  /* Read version identifier as uint32_t */
     US_PCB_VERSION((byte)0x81),  /* Read PCB version */
+    US_FEATURES((byte)0x82),  /* Read compiled firmware features, 1 byte reply of Feature bits */
 
     RESTART_BUS((byte)0x85),  /* Restart DMA & PIO */
     RESTART_BUS_CLK((byte)0x86),  /* Restart PIO clocks */
@@ -163,5 +174,137 @@ public class Config /* implements IConfig */ {
     public byte get() { return cmd; }
     public static Cfg getCfgCmd(byte cmd) { return lookup.get(cmd); }
 }
+
+  /** Bits of the US_FEATURES reply. */
+  public enum Feature {
+    RP2350(0x01),  /* Pico2 (RP2350), unset on Pico1 (RP2040) */
+    CLONE(0x02),  /* Clone chip config commands (CLONE_SET_SIDTYPE, CLONE_SYNC, CLONE_CAPS) */
+    RGBVU(0x04),  /* RGB LED onboard */
+    PIOUART(0x08),  /* PIO UART */
+    NET(0x10),  /* WiFi/Bluetooth or USB net */
+    NSD(0x20),  /* Network SID Device */
+    SIDSTREAM(0x40),  /* SID stream interface (USB interface 7) built in */
+    EMULATOR(0x80),;  /* Embedded SID player and emulator */
+
+    private int bit;
+    private Feature(int bit) { this.bit = bit; }
+    public int get() { return bit; }
+    /** Return true when this bit is set in a USBSID_getfeatures() result. */
+    public boolean isSet(int features) { return features >= 0 && (features & bit) != 0; }
+  }
+
+  /** Clone chip request status, first reply byte of the clone commands. */
+  public enum CloneStatus {
+    CLONE_OK(0),  /* Applied and verified */
+    CLONE_ERR_ARGS(1),  /* Invalid socket, SID, type or variant */
+    CLONE_ERR_NOT_CLONE(2),  /* Socket holds a real, unknown or unsupported chip */
+    CLONE_ERR_UNSUPPORTED(3),  /* Chip cannot do this type, SID, variant or action */
+    CLONE_ERR_PROBE_MISMATCH(4),  /* Live probe found another chip than configured */
+    CLONE_ERR_VERIFY(5),  /* Chip readback differs, previous type restored */
+    CLONE_ERR_IO(6),  /* Chip sequence failed */
+    CLONE_ERR_BUSY(7),  /* Bus busy or config awaits CONFIG_ACK, retry later */
+    CLONE_ERR_NO_SOCKET(8),;  /* Socket or SID slot disabled or absent */
+
+    private int status;
+    private CloneStatus(int status) { this.status = status; }
+    private static final Map<Integer, CloneStatus> lookup = Collections.unmodifiableMap(
+      Arrays.asList(CloneStatus.values()).stream().collect(Collectors.toMap(CloneStatus::get, Function.identity())));
+    public int get() { return status; }
+    /** Return the status of a reply byte, null for an unknown value (e.g. 0xFF not selected). */
+    public static CloneStatus getCloneStatus(byte status) { return lookup.get(status & 0xFF); }
+  }
+
+  /** Clone chip persistence of a SID type change, byte 4 of the CLONE_CAPS reply. */
+  public enum ClonePersist {
+    CLONE_PERSIST_VOLATILE(0),  /* Reverts on power cycle, no save */
+    CLONE_PERSIST_AUTO(1),  /* Chip stores at once, board config saved with it */
+    CLONE_PERSIST_EXPLICIT(2),;  /* Volatile until the chip save sequence runs */
+
+    private int mode;
+    private ClonePersist(int mode) { this.mode = mode; }
+    private static final Map<Integer, ClonePersist> lookup = Collections.unmodifiableMap(
+      Arrays.asList(ClonePersist.values()).stream().collect(Collectors.toMap(ClonePersist::get, Function.identity())));
+    public int get() { return mode; }
+    public static ClonePersist getClonePersist(int mode) { return lookup.get(mode); }
+  }
+
+  /** Flag bits in byte 5 of the CLONE_CAPS reply. */
+  public enum CloneCapsFlags {
+    CLONE_CAPF_SID_OK(0x01),  /* Chip supports this SID of the socket */
+    CLONE_CAPF_FM_PER_SID(0x02),  /* FMOpl is selected per SID */
+    CLONE_CAPF_FM_NOVERIFY(0x04),  /* FMOpl change cannot be read back */
+    CLONE_CAPF_SET_TYPE(0x08),  /* SID type set is implemented */
+    CLONE_CAPF_READ_TYPE(0x10),  /* SID type readback is implemented */
+    CLONE_CAPF_SAVE(0x20),  /* Chip save sequence is implemented */
+    CLONE_CAPF_RAW(0x40),  /* Raw config read and write are implemented */
+    CLONE_CAPF_SKPICO_U64(0x80),;  /* SIDKick-pico runs Ultimate64 firmware, no FMOpl */
+
+    private int flag;
+    private CloneCapsFlags(int flag) { this.flag = flag; }
+    public int get() { return flag; }
+  }
+
+  /** Reply of CLONE_SET_SIDTYPE. */
+  public static class CloneResult {
+    public final int status;  /* CloneStatus value, 0 on success */
+    public final int type;  /* SIDType in the board config after the call */
+    public final int variant;  /* Variant applied, 0 = chip default */
+    public final boolean persisted;  /* Chip and board config stored the change */
+
+    public CloneResult(int status, int type, int variant, boolean persisted) {
+      this.status = status;
+      this.type = type;
+      this.variant = variant;
+      this.persisted = persisted;
+    }
+    /** Return true when the change was applied and verified. */
+    public boolean isOk() { return status == CloneStatus.CLONE_OK.get(); }
+    /** Return the status as enum, null for an unknown value. */
+    public CloneStatus getStatus() { return CloneStatus.getCloneStatus((byte)status); }
+  }
+
+  /** Reply of CLONE_CAPS, mask bit n = value n. */
+  public static class CloneCaps {
+    public final int chipType;  /* ChipType of the socket */
+    public final int sidTypes;  /* SIDType mask: 0x04 8580, 0x08 6581, 0x10 FMOpl */
+    public final int variants8580;  /* 8580 variant mask, bit 0 = chip default */
+    public final int variants6581;  /* 6581 variant mask, bit 0 = chip default */
+    public final int persistence;  /* ClonePersist value */
+    public final int flags;  /* CloneCapsFlags bit mask */
+    public final int status;  /* CloneStatus value, other fields are 0 unless OK */
+    public final int variantsFMOpl;  /* FMOpl variant mask, bit 0 = chip default */
+
+    /** Capabilities with an empty FMOpl variant mask. */
+    public CloneCaps(int chipType, int sidTypes, int variants8580, int variants6581,
+                     int persistence, int flags, int status) {
+      this(chipType, sidTypes, variants8580, variants6581, persistence, flags, status, 0);
+    }
+    public CloneCaps(int chipType, int sidTypes, int variants8580, int variants6581,
+                     int persistence, int flags, int status, int variantsFMOpl) {
+      this.variantsFMOpl = variantsFMOpl;
+      this.chipType = chipType;
+      this.sidTypes = sidTypes;
+      this.variants8580 = variants8580;
+      this.variants6581 = variants6581;
+      this.persistence = persistence;
+      this.flags = flags;
+      this.status = status;
+    }
+    /**
+     * Parse a CLONE_CAPS reply.
+     *
+     * @param r reply bytes 0 to 7
+     * @return the capabilities, null for a reply shorter than 8 bytes
+     */
+    public static CloneCaps fromReply(byte[] r) {
+      if (r == null || r.length < CLONE_CAPS_LEN) return null;
+      return new CloneCaps((r[0] & 0xFF), (r[1] & 0xFF), (r[2] & 0xFF), (r[3] & 0xFF),
+        (r[4] & 0xFF), (r[5] & 0xFF), (r[6] & 0xFF), (r[7] & 0xFF));
+    }
+    /** Return true when the reply holds valid capabilities. */
+    public boolean isOk() { return status == CloneStatus.CLONE_OK.get(); }
+    /** Return true when the given CloneCapsFlags bit is set. */
+    public boolean hasFlag(CloneCapsFlags flag) { return (flags & flag.get()) != 0; }
+  }
 
 }

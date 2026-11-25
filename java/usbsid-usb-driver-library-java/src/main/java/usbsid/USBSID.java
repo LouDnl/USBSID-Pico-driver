@@ -45,10 +45,14 @@ import java.text.MessageFormat;
 // import java.io.ByteArrayOutputStream;
 // import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 import java.util.logging.Logger;
 
 import usbsid.Config.CLK;
 import usbsid.Config.Cfg;
+import usbsid.Config.CloneCaps;
+import usbsid.Config.CloneResult;
 
 // public class USBSID extends JAVAXDevice implements IUSBSID {
 public class USBSID extends USBSIDDevice implements IUSBSID {
@@ -86,6 +90,19 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
   private byte buffer_pos = 1;
 
   private volatile boolean flush_buffer = false;
+  /* Drain tickets: callers raise drain_requested, the driver thread reports drain_done */
+  private final AtomicLong drain_requested = new AtomicLong();
+  private volatile long drain_done = 0;
+
+  /** Reply wait of a SID register read in ms, libusb path only. */
+  private static final int READ_TIMEOUT_MS = 1000;
+  /** Wait for the driver thread to send all queued writes, in ns. */
+  private static final long DRAIN_TIMEOUT_NS = 2000000000L;
+  /** Wait for the last OUT transfer to complete, in ms. */
+  private static final int WRITE_TIMEOUT_MS = 1000;
+
+  /** Firmware version integer, -1 until read. */
+  private int fwversion = -1;
 
   private static boolean clk_retrieved = false;
   private static int cpufrequency = CLK.DEFAULT.get();
@@ -115,81 +132,136 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     return (ring_write - ring_read + ring_buffer.length) % ring_buffer.length;
   }
 
-  private Thread USBSID_Thread = new Thread(new Runnable() {
-    @Override
-    public void run() {
-      try {
-        logger.info("[USBSID] Thread started");
-        while (run_thread) {
-          if (flush_buffer && (buffer_pos >= 5)) {
-            USBSID_flushbuffer();
-          }
-          if ((ring_read != ring_write)) {
-            if (diff() > diff_size) {
-              USBSID_fillbuffer();
-            }
-          }
-        }
-        logger.info("[USBSID] Thread stopped");
-      } catch (Exception E) {
-        E.printStackTrace();
-      }
-    }
-  });
+  private volatile Thread USBSID_Thread = null;
 
-  private void USBSID_flushbuffer()
-    throws Exception
-  { /* Only call this from the Thread loop! */
+  private void USBSID_threadloop()
+  {
     try {
-      if (!flush_buffer) {
-        flush_buffer = false;
-        return;
-      }
-      int waiting = (ring_write -ring_read
-                    + ring_size) % ring_size;
-      while (waiting >= rec && (buffer_pos + rec) <= cap) {
-        for (int i = 0; i < rec; i++) {
-          thread_buffer[buffer_pos++] = get();
+      logger.info("[USBSID] Thread started");
+      while (run_thread) {
+        final long ticket = drain_requested.get();
+        if (ticket != drain_done) {
+          USBSID_drainbuffer();
+          drain_done = ticket;
         }
-        waiting -= rec;
+        if (flush_buffer) {
+          USBSID_flushbuffer();
+        }
+        if ((ring_read != ring_write)) {
+          if (diff() > diff_size) {
+            USBSID_fillbuffer();
+          }
+        }
       }
-      // logger.info("Flushbuffer called! @ pos: {0}", buffer_pos);
-      thread_buffer[0] = (byte)((Cmd.CYCLED_WRITE.get() << 6) | (buffer_pos - 1));
-      final byte[] out_buffer = thread_buffer.clone();
-      asyncWrite(out_buffer);
-      Arrays.fill(thread_buffer, (byte)0);
-      flush_buffer = false;
-      buffer_pos = 1;
+      logger.info("[USBSID] Thread stopped");
     } catch (Exception E) {
       logger.severe("[USBSID] Unhandled exception occured: " + E);
-      throw E;
+      E.printStackTrace();
     }
   }
 
-  private void USBSID_fillbuffer() throws Exception
-  {
-    try {
-      thread_buffer[buffer_pos++] = get(); // addr
-      thread_buffer[buffer_pos++] = get(); // data
-      thread_buffer[buffer_pos++] = get(); // cycles_hi;
-      thread_buffer[buffer_pos++] = get(); // cycles_lo;
-      /* logger.info("[W %02d/%02d]$%02X:%02X {0}",
-        (buffer_pos - 4), (buffer_pos - 1),
-        thread_buffer[buffer_pos - 4],
-        thread_buffer[buffer_pos - 3],
-        (thread_buffer[buffer_pos - 2] << 8 | thread_buffer[buffer_pos - 1])); */
-      if (buffer_pos == 61 || flush_buffer) {
-        thread_buffer[0] = (byte)((Cmd.CYCLED_WRITE.get() << 6) | (buffer_pos - 1));
-        flush_buffer = false;
-        buffer_pos = 1;
-        final byte[] write_buffer = thread_buffer.clone();
-        asyncWrite(write_buffer);
-        Arrays.fill(thread_buffer, (byte)0);
-      }
-    } catch (Exception E) {
-      logger.severe("[USBSID] Unhandled exception occured: " + E);
-      throw E;
+  /* Move one write of 4 bytes from the ring into the packet */
+  private void USBSID_popwrite()
+  { /* Only call this from the Thread loop! */
+    for (int i = 0; i < rec; i++) {
+      thread_buffer[buffer_pos++] = get(); // addr, data, cycles_hi, cycles_lo
     }
+  }
+
+  private void USBSID_flushbuffer()
+  { /* Only call this from the Thread loop! */
+    /* A flush is a deadline, all that waits in the ring goes into this packet.
+       Clear the flag first, a flush raised during the send stays raised.
+       More than one packet keeps the flag raised for the following loop. */
+    flush_buffer = false;
+    int waiting = diff();
+    while (waiting >= rec && (buffer_pos + rec) <= cap) {
+      USBSID_popwrite();
+      waiting -= rec;
+    }
+    if (buffer_pos > rec) {
+      USBSID_sendbuffer();
+    }
+    if (waiting >= rec) flush_buffer = true;
+  }
+
+  private void USBSID_drainbuffer()
+  { /* Only call this from the Thread loop! */
+    /* Send the writes queued at entry, later writes do not extend the drain */
+    int waiting = diff();
+    while (waiting >= rec) {
+      USBSID_popwrite();
+      waiting -= rec;
+      if ((buffer_pos + rec) > cap) {
+        USBSID_sendbuffer();
+      }
+    }
+    if (buffer_pos > 1) {
+      USBSID_sendbuffer();
+    }
+  }
+
+  private void USBSID_sendbuffer()
+  { /* Only call this from the Thread loop! */
+    thread_buffer[0] = (byte)((Cmd.CYCLED_WRITE.get() << 6) | (buffer_pos - 1));
+    buffer_pos = 1;
+    final byte[] out_buffer = thread_buffer.clone();
+    tryAsyncWrite(out_buffer);  /* Failures count towards isDeviceLost() */
+    Arrays.fill(thread_buffer, (byte)0);
+  }
+
+  /* Ask the driver thread to send every queued write, wait until it did */
+  private boolean USBSID_drainring()
+  {
+    final Thread thread = USBSID_Thread;
+    if (!run_thread || thread == null) return true;
+    final long ticket = drain_requested.incrementAndGet();
+    final long deadline = System.nanoTime() + DRAIN_TIMEOUT_NS;
+    while (drain_done < ticket) {
+      if (!thread.isAlive() || System.nanoTime() > deadline) return false;
+      LockSupport.parkNanos(20000L);
+    }
+    return true;
+  }
+
+  private void USBSID_fillbuffer()
+  { /* Only call this from the Thread loop! */
+    USBSID_popwrite();
+    if (flush_buffer) {
+      USBSID_flushbuffer();
+    } else if ((buffer_pos + rec) > cap) {
+      USBSID_sendbuffer();
+    }
+  }
+
+  /* Allocate the ring and start a new driver thread */
+  void USBSID_startthread(int ringsize, int diffsize)
+  {
+    ring_size = ringsize;
+    diff_size = diffsize;
+    RingBuffer(ring_size);
+    buffer_pos = 1;
+    flush_buffer = false;
+    Arrays.fill(thread_buffer, (byte)0);
+    drain_done = drain_requested.get();
+    run_thread = true;
+    final Thread thread = new Thread(this::USBSID_threadloop, "USBSID Thread");
+    thread.setDaemon(true);
+    USBSID_Thread = thread;
+    thread.start();
+  }
+
+  /* Stop and join the driver thread, then drop the ring contents */
+  void USBSID_stopthread()
+    throws InterruptedException
+  {
+    run_thread = false;
+    final Thread thread = USBSID_Thread;
+    if (thread != null) thread.join();
+    USBSID_Thread = null;
+    ring_read = ring_write = 0;
+    buffer_pos = 1;
+    flush_buffer = false;
   }
 
   @Override
@@ -203,21 +275,21 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     open_USBSID();
     if (isOpen()) {
       logger.info("[USBSID] USBSID-Pico opened");
-      ring_read = ring_write = 0;
+      int ringsize = default_ring_size;
+      int diffsize = default_ring_diff;
       if (vars.length > 0) {
         Integer rs = vars[0];
-         /* 512 bytes minimum, 65535 bytes maximum */
-        ring_size = ((rs >= default_ring_size) && (rs <= 65535) ? rs : default_ring_size);
+         /* 8192 bytes minimum, 65535 bytes maximum */
+        ringsize = ((rs >= default_ring_size) && (rs <= 65535) ? rs : default_ring_size);
       }
       if (vars.length > 1) {
         Integer ds = vars[1];
-        diff_size = ((ds >= min_ring_diff) ? ds : default_ring_diff);
+        diffsize = ((ds >= min_ring_diff) ? ds : default_ring_diff);
       }
-      RingBuffer(ring_size);
+      fwversion = -1;  /* Board may differ from the last open */
+      clk_retrieved = false;
+      USBSID_startthread(ringsize, diffsize);
       logger.info(MessageFormat.format("[USBSID] Ring buffer size {0} with mininum head->tail distance {1}", ring_size, diff_size));
-      run_thread = true;
-      USBSID_Thread.setDaemon(true);
-      USBSID_Thread.start();
       timeSync();  // last_time = (System.nanoTime() - start_time);
       return 0;
     }
@@ -252,10 +324,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
         logger.warning("[USBSID] Device is not open!");
         return;
       }
-      USBSID_setflush();
-      ring_read = ring_write = 0;
-      run_thread = false;
-      USBSID_Thread.join();
+      USBSID_stopthread();  /* Drops queued writes, see USBSID_flushring() */
       logger.info("[USBSID] Thread joined");
       close_USBSID();
       logger.info("[USBSID] USBSID-Pico closed");
@@ -290,6 +359,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
   @Override
   public void USBSID_writeclkdbuffer(byte addr, byte data, short cycles)
   {
+    if (ring_buffer == null) return;  /* Not initialised */
     /* cycles -= 1 Works for Coma Light 13 tune 4 (do this on the emulator side!) */
     byte cycles_hi = (byte)((cycles >> 8) & (byte)0xff);
     byte cycles_lo = (byte)(cycles & (byte)0xff);
@@ -311,6 +381,46 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
       E.printStackTrace();
       return;
     }
+  }
+
+  /**
+   * Send every write queued with USBSID_writeclkdbuffer() and wait until the
+   * last USB transfer completes. Blocks up to about 3 s.
+   *
+   * @return true when all queued writes are sent, false without a running
+   *         driver thread, on timeout, on a failed transfer or a lost device
+   */
+  @Override
+  public boolean USBSID_flushring()
+  {
+    if (!run_thread) return false;
+    final long errors = outErrorCount();
+    if (!USBSID_drainring()) return false;
+    if (!awaitWrites(WRITE_TIMEOUT_MS)) return false;
+    return (outErrorCount() == errors) && !isDeviceLost();
+  }
+
+  /**
+   * Free bytes in the ring buffer, 4 bytes per write. The ring has no overflow
+   * protection, writes beyond this count overwrite unsent data.
+   *
+   * @return free bytes, 0 without a running driver thread
+   */
+  @Override
+  public int USBSID_ringfree()
+  {
+    if (ring_buffer == null || !run_thread) return 0;
+    return ring_buffer.length - 1 - diff();
+  }
+
+  /**
+   * @return true when the device is unplugged or OUT transfers keep failing,
+   *         close and open the device again
+   */
+  @Override
+  public boolean USBSID_isdevicelost()
+  {
+    return isDeviceLost();
   }
 
   @Override
@@ -383,6 +493,10 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
   @Override
   public void USBSID_setclock(double CpuClock)
   {
+    if (CLK.getCLK((int)CpuClock) == null) {
+      logger.warning("[USBSID] Unknown clock rate ignored: " + (int)CpuClock);
+      return;
+    }
     try {
       if (!clk_retrieved || cpufrequency == CLK.DEFAULT.get()) {
         byte[] clock = rwConfigCommand(Cfg.GET_CLOCK.get(), 1);
@@ -614,12 +728,262 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     return fwversion;
   }
 
+  /**
+   * Read one SID register with a plain READ packet.
+   * Send all queued ring buffer writes first to keep the write order.
+   * The reply wait is 1 s. The javax.usb path cancels a timed out transfer in
+   * slices of the org.usb4java.javax.timeout property (default 5 s), the call
+   * returns after up to one extra slice.
+   * A board with an unacknowledged config (v1.5+ PCB) does not answer reads.
+   *
+   * @param addr register address, 0 to 255, SID local addressing
+   * @return the register value 0 to 255, -1 on invalid address, closed device,
+   *         failed send, timeout or exception
+   */
+  @Override
+  public int USBSID_read(int addr)
+  {
+    if (addr < 0 || addr > 0xFF) return -1;
+    try {
+      if (device == null || !isOpen()) return -1;
+      if (!USBSID_drainring()) {
+        logger.warning("[USBSID] Ring buffer not drained, read skipped");
+        return -1;
+      }
+      byte[] message = new byte[3];
+      message[0] = (byte)(Cmd.READ.get() << 6);
+      message[1] = (byte)addr;
+      message[2] = ZERO;
+      byte[] r = syncRead(message, 1, READ_TIMEOUT_MS);
+      if (r == null || r.length < 1) return -1;
+      return (r[0] & 0xFF);
+    } catch (Exception E) {
+      logger.severe("[USBSID] Unhandled exception occured: " + E);
+      E.printStackTrace();
+    }
+    return -1;
+  }
+
+  /**
+   * Read the compiled firmware feature bits with US_FEATURES.
+   *
+   * @return the Config.Feature bit mask 0 to 255, -1 on short reply or exception
+   */
+  @Override
+  public int USBSID_getfeatures()
+  {
+    try {
+      byte[] r = rwConfigCommand(Cfg.US_FEATURES.get(), 1);
+      if (r == null || r.length < 1) return -1;
+      return (r[0] & 0xFF);
+    } catch (Exception E) {
+      logger.severe("[USBSID] Unhandled exception occured: " + E);
+      E.printStackTrace();
+    }
+    return -1;
+  }
+
+  /**
+   * Parse the reply of USBSID_VERSION with byte 2 set.
+   * New firmware replies one byte, old firmware the version string reply
+   * {0x80, length, chars}. A string reply never reports batch read support.
+   *
+   * @param reply received bytes
+   * @return the version integer (81 = 0.8.1), 0 for a string without digits,
+   *         -1 for an empty reply
+   */
+  static int parseFwVersion(byte[] reply)
+  {
+    if (reply == null || reply.length < 1) return -1;
+    final int got = reply.length;
+    final int first = (reply[0] & 0xFF);
+    final int length = (got > 1) ? (reply[1] & 0xFF) : 0;
+    if (got > 1 || (first == (Cfg.USBSID_VERSION.get() & 0xFF) && length != 0)) {
+      int version = 0;
+      final int chars = (got > 2) ? Math.min(length, got - 2) : 0;
+      for (int i = 0; i < chars; i++) {
+        final int c = (reply[2 + i] & 0xFF);
+        if (c >= '0' && c <= '9') version = version * 10 + (c - '0');
+        else if (c != '.') break;  /* Stop at a suffix such as "-rc1" */
+      }
+      return (version < Config.FW_VERSION_BATCH_READ) ? version : 0;
+    }
+    return first;
+  }
+
+  /**
+   * Read the firmware version integer once per open.
+   *
+   * @return the version integer (81 = 0.8.1), -1 on closed device or failure
+   */
+  @Override
+  public int USBSID_getfwversionint()
+  {
+    try {
+      if (device == null || !isOpen()) return -1;
+      if (fwversion >= 0) return fwversion;
+      fwversion = parseFwVersion(rwConfigCommandActual(Cfg.USBSID_VERSION.get(), 64,
+        READ_TIMEOUT_MS, (byte)1));
+      return fwversion;
+    } catch (Exception E) {
+      logger.severe("[USBSID] Unhandled exception occured: " + E);
+      E.printStackTrace();
+    }
+    return -1;
+  }
+
+  /* Batch READ packet: header with the register count, then the registers */
+  static byte[] batchReadPacket(int[] regs)
+  {
+    final byte[] message = new byte[regs.length + 1];
+    message[0] = (byte)((Cmd.READ.get() << 6) | regs.length);
+    for (int i = 0; i < regs.length; i++) message[i + 1] = (byte)regs[i];
+    return message;
+  }
+
+  /* Return true for 1 to MAX_BATCH_READ register addresses of 0 to 255 */
+  static boolean validBatch(int[] regs)
+  {
+    if (regs == null || regs.length < 1 || regs.length > Config.MAX_BATCH_READ) return false;
+    for (int reg : regs) {
+      if (reg < 0 || reg > 0xFF) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Read up to 63 registers in one round trip with a batch READ packet.
+   * Send all queued ring buffer writes first to keep the write order.
+   * Firmware below 0.8.1 gets single reads, a short reply is completed with
+   * single reads.
+   *
+   * @param regs 1 to 63 register addresses, 0 to 255, SID local addressing
+   * @return one value 0 to 255 per register in the given order, null on invalid
+   *         argument, closed device or failed read
+   */
+  @Override
+  public int[] USBSID_readmulti(int[] regs)
+  {
+    if (!validBatch(regs)) return null;
+    try {
+      if (device == null || !isOpen()) return null;
+      if (!USBSID_drainring()) {
+        logger.warning("[USBSID] Ring buffer not drained, read skipped");
+        return null;
+      }
+      final int[] values = new int[regs.length];
+      int got = 0;
+      if (USBSID_getfwversionint() >= Config.FW_VERSION_BATCH_READ) {
+        final byte[] r = syncReadActual(batchReadPacket(regs), regs.length, READ_TIMEOUT_MS);
+        if (r == null || r.length < 1) return null;
+        for (; got < r.length && got < regs.length; got++) values[got] = (r[got] & 0xFF);
+      }
+      for (; got < regs.length; got++) {
+        values[got] = USBSID_read(regs[got]);
+        if (values[got] < 0) return null;
+      }
+      return values;
+    } catch (Exception E) {
+      logger.severe("[USBSID] Unhandled exception occured: " + E);
+      E.printStackTrace();
+    }
+    return null;
+  }
+
+  /** Reply wait of CLONE_SET_SIDTYPE in ms, the board blocks up to 5 s. */
+  private static final int CLONE_SET_TIMEOUT_MS = 10000;
+  /** Reply wait of CLONE_SYNC in ms, chip sequences and saves run before the reply. */
+  private static final int CLONE_SYNC_TIMEOUT_MS = 30000;
+  /** Reply wait of CLONE_CAPS in ms. */
+  private static final int CLONE_CAPS_TIMEOUT_MS = 2000;
+
+  /**
+   * Request a SID type on a clone chip SID with CLONE_SET_SIDTYPE.
+   * The board config is unchanged unless the result status is CLONE_OK.
+   *
+   * @param socket socket 1 or 2
+   * @param sid SID 1 or 2 of the socket
+   * @param type SIDType, 2 = 8580, 3 = 6581, 4 = FMOpl
+   * @param variant chip variant, 0 = chip default
+   * @return the reply, null on invalid argument, short reply or exception
+   */
+  @Override
+  public CloneResult USBSID_clonesetsidtype(int socket, int sid, int type, int variant)
+  {
+    if (socket < 1 || socket > 2 || sid < 1 || sid > 2) return null;
+    try {
+      byte[] r = rwConfigCommandActual(Cfg.CLONE_SET_SIDTYPE.get(), 4, CLONE_SET_TIMEOUT_MS,
+        (byte)socket, (byte)sid, (byte)type, (byte)variant);
+      if (r == null || r.length < 4) return null;
+      return new CloneResult((r[0] & 0xFF), (r[1] & 0xFF), (r[2] & 0xFF), (r[3] != 0));
+    } catch (Exception E) {
+      logger.severe("[USBSID] Unhandled exception occured: " + E);
+      E.printStackTrace();
+    }
+    return null;
+  }
+
+  /**
+   * Push the board SID types to the clone chips with CLONE_SYNC.
+   *
+   * @param socketMask bit 0 socket 1, bit 1 socket 2, 0 = both
+   * @return 4 CloneStatus values {S1 SID1, S1 SID2, S2 SID1, S2 SID2},
+   *         0xFF = socket not selected, null on short reply or exception
+   */
+  @Override
+  public int[] USBSID_clonesync(int socketMask)
+  {
+    try {
+      byte[] r = rwConfigCommandActual(Cfg.CLONE_SYNC.get(), 4, CLONE_SYNC_TIMEOUT_MS,
+        (byte)socketMask);
+      if (r == null || r.length < 4) return null;
+      int[] status = new int[4];
+      for (int i = 0; i < 4; i++) status[i] = (r[i] & 0xFF);
+      return status;
+    } catch (Exception E) {
+      logger.severe("[USBSID] Unhandled exception occured: " + E);
+      E.printStackTrace();
+    }
+    return null;
+  }
+
+  /**
+   * Read the clone capabilities of one SID with CLONE_CAPS.
+   *
+   * @param socket socket 1 or 2
+   * @param sid SID 1 or 2 of the socket
+   * @return the reply, null on invalid argument, short reply or exception
+   */
+  @Override
+  public CloneCaps USBSID_clonegetcaps(int socket, int sid)
+  {
+    if (socket < 1 || socket > 2 || sid < 1 || sid > 2) return null;
+    try {
+      return CloneCaps.fromReply(rwConfigCommandActual(Cfg.CLONE_CAPS.get(),
+        Config.CLONE_CAPS_LEN, CLONE_CAPS_TIMEOUT_MS, (byte)socket, (byte)sid));
+    } catch (Exception E) {
+      logger.severe("[USBSID] Unhandled exception occured: " + E);
+      E.printStackTrace();
+    }
+    return null;
+  }
+
+  /* Duration of a cycle count at a clock rate, cycles is unsigned 0 to 65535 */
+  static long cyclesToNanos(short cycles, int frequency)
+  {
+    return (long)((cycles & 0xFFFF) * (1.0e9 / frequency));
+  }
+
+  /**
+   * Wait for a number of SID clock cycles, counted from the previous delay.
+   *
+   * @param cycles 0 to 65535, the short is read as unsigned
+   */
   @Override
   public void USBSID_delay(short cycles)
   {
-    final long cpu_cycle_in_ns = (long)((float)(1.0 / cpufrequency) * 1000000000);
     long now = (System.nanoTime() - start_time);
-    long duration = (cycles * cpu_cycle_in_ns);
+    long duration = cyclesToNanos(cycles, cpufrequency);
     long target_time = (last_time + duration);
     long target_delta = (target_time - now);
 
@@ -627,7 +991,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
        (cycles & 0xFFFF),
        (duration & 0xFFFFFFFFL), delayNs,
        (now & 0xFFFFFFFFL), (last_time & 0xFFFFFFFFL),
-       (target_time & 0xFFFFFFFFL), target_delta, cpu_cycle_in_ns); */
+       (target_time & 0xFFFFFFFFL), target_delta); */
 
     nsleep(target_delta);
     last_time = target_time;

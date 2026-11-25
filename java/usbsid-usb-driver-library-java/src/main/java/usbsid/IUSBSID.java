@@ -80,6 +80,26 @@ public interface IUSBSID {
 
   String USBSID_getfwversion();
 
+  int USBSID_getfeatures();
+
+  int USBSID_read(int addr);
+
+  Config.CloneResult USBSID_clonesetsidtype(int socket, int sid, int type, int variant);
+
+  int[] USBSID_clonesync(int socketMask);
+
+  Config.CloneCaps USBSID_clonegetcaps(int socket, int sid);
+
   void USBSID_delay(short cycles);
+
+  default boolean USBSID_flushring() { return false; }
+
+  default int USBSID_ringfree() { return 0; }
+
+  default boolean USBSID_isdevicelost() { return false; }
+
+  default int USBSID_getfwversionint() { return -1; }
+
+  default int[] USBSID_readmulti(int[] regs) { return null; }
 
 }

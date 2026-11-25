@@ -44,6 +44,9 @@ import java.nio.IntBuffer;
 import java.text.MessageFormat;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 
 import org.usb4java.BufferUtils;
@@ -70,6 +73,13 @@ import javax.usb.UsbEndpoint;
 import javax.usb.UsbException;
 import javax.usb.UsbHostManager;
 import javax.usb.UsbHub;
+import javax.usb.UsbIrp;
+import javax.usb.UsbAbortException;
+import javax.usb.UsbDisconnectedException;
+import javax.usb.UsbPlatformException;
+import javax.usb.event.UsbPipeDataEvent;
+import javax.usb.event.UsbPipeErrorEvent;
+import javax.usb.event.UsbPipeListener;
 // import javax.usb.util.*;
 
 // import org.apache.commons.lang3.ObjectUtils.Null;
@@ -114,6 +124,22 @@ public class USBSIDDevice {
   private static boolean us_isAvailable = false;
   private static boolean us_isOpen = false;
 
+  /** Failed OUT transfers in a row that mark the device lost. */
+  private static final int MAX_OUT_FAILURES = 3;
+  /** Reply wait of a request without an own timeout, javax.usb path, in ms. */
+  private static final int USBX_REPLY_TIMEOUT_MS = 10000;
+  /** Wait for the request lock beyond the reply timeout, in ms. */
+  private static final int LOCK_SLACK_MS = 10000;
+
+  /* One request and reply pair at a time */
+  private static final ReentrantLock us_requestLock = new ReentrantLock();
+  private static volatile boolean us_deviceLost = false;
+  private static volatile long us_outErrors = 0;
+  private static int us_outFailures = 0;
+
+  /* Replaces the USB OUT path when set, for tests without a board */
+  static volatile Predicate<byte[]> us_testSink = null;
+
   private class USBX {
 
     /* javax.usb */
@@ -124,6 +150,26 @@ public class USBSIDDevice {
     private static UsbInterface iface = null;
     private static UsbEndpoint ep_out = null;
     private static UsbEndpoint ep_in = null;
+    private static volatile UsbIrp lastOutIrp = null;
+
+    /* Asynchronous OUT errors arrive as pipe events */
+    private static final UsbPipeListener outListener = new UsbPipeListener() {
+      @Override
+      public void errorEventOccurred(UsbPipeErrorEvent event)
+      {
+        final UsbException error = event.getUsbException();
+        if (error instanceof UsbAbortException) return;
+        logger.warning("[USBSID] OUT transfer failed: " + error);
+        noteOutError((error instanceof UsbPlatformException)
+          && ((UsbPlatformException)error).getErrorCode() == LibUsb.ERROR_NO_DEVICE);
+      }
+
+      @Override
+      public void dataEventOccurred(UsbPipeDataEvent event)
+      {
+        noteOutOk();
+      }
+    };
 
     private static void openUSBX()
       throws UsbException
@@ -159,6 +205,8 @@ public class USBSIDDevice {
 
       ep_out = iface.getUsbEndpoint(US_EPOUT);
       pipe_out = ep_out.getUsbPipe();
+      lastOutIrp = null;
+      pipe_out.addUsbPipeListener(outListener);
       pipe_out.open();
       ep_in = iface.getUsbEndpoint(US_EPIN);
       pipe_in = ep_in.getUsbPipe();
@@ -172,6 +220,7 @@ public class USBSIDDevice {
       us_isOpen = false;
       try { if (pipe_in != null) pipe_in.close(); } catch (UsbException e) { /* disconnected */ }
       try { if (pipe_out != null) pipe_out.close(); } catch (UsbException e) { /* disconnected */ }
+      if (pipe_out != null) pipe_out.removeUsbPipeListener(outListener);
       if (iface != null && iface.isClaimed()) {
         try { iface.release(); } catch (UsbException e) {
           logger.fine("[USBSID] Releasing interface failed, forcing release.");
@@ -257,14 +306,17 @@ public class USBSIDDevice {
         return null;
     }
 
-    private static void asyncWriteX(byte[] buffer)
+    private static boolean asyncWriteX(byte[] buffer)
       throws UsbException
     {
       try {
-        pipe_out.asyncSubmit(buffer);
-      } catch (javax.usb.UsbDisconnectedException UDE) {
+        lastOutIrp = pipe_out.asyncSubmit(buffer);
+        return true;
+      } catch (UsbDisconnectedException UDE) {
         logger.info("[USBSID] was already disconnected");
+        noteDeviceGone();
       }
+      return false;
     }
 
     private static void syncWriteX(byte[] buffer)
@@ -272,25 +324,54 @@ public class USBSIDDevice {
     {
       try {
         pipe_out.syncSubmit(buffer);
-      } catch (javax.usb.UsbDisconnectedException UDE) {
+      } catch (UsbDisconnectedException UDE) {
         logger.info("[USBSID] was already disconnected");
+        noteDeviceGone();
       }
     }
 
-    private static byte[] syncReadX(byte[] buffer, int len)
+    /* Wait until the IRP completes or the timeout passes */
+    private static void awaitIrp(UsbIrp irp, int timeout_ms)
+    {
+      final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout_ms);
+      long left;
+      while (!irp.isComplete() && (left = deadline - System.nanoTime()) > 0) {
+        irp.waitUntilComplete(Math.max(1L, TimeUnit.NANOSECONDS.toMillis(left)));
+      }
+    }
+
+    /* IRPs complete in order, the last one covers all queued writes */
+    private static boolean awaitOutX(int timeout_ms)
+    {
+      final UsbIrp irp = lastOutIrp;
+      if (irp == null) return true;
+      awaitIrp(irp, timeout_ms);
+      return irp.isComplete() && !irp.isUsbException();
+    }
+
+    /* Returns the received bytes, at most len, null on timeout or disconnect */
+    private static byte[] syncReadX(byte[] buffer, int len, int timeout_ms)
       throws UsbException
     {
       /* Beats me why this is, but hey it works ;) */
-      len *= 2; /* double the size of the read length for 2nd URB package */
-      byte[] data = new byte[len];
+      byte[] data = new byte[len * 2]; /* double the size of the read length for 2nd URB package */
       try {
         pipe_out.syncSubmit(buffer);
-        pipe_in.syncSubmit(data);
-      } catch (javax.usb.UsbDisconnectedException UDE) {
+        final UsbIrp irp = pipe_in.asyncSubmit(data);
+        awaitIrp(irp, timeout_ms);
+        /* A bulk IN transfer retries until aborted */
+        if (!irp.isComplete()) pipe_in.abortAllSubmissions();
+        if (!irp.isComplete() || (irp.getUsbException() instanceof UsbAbortException)) {
+          logger.warning("[USBSID] No reply within " + timeout_ms + " ms");
+          return null;
+        }
+        if (irp.isUsbException()) throw irp.getUsbException();
+        return Arrays.copyOf(data, Math.min(irp.getActualLength(), len));
+      } catch (UsbDisconnectedException UDE) {
         logger.info("[USBSID] was already disconnected");
+        noteDeviceGone();
       }
-      byte[] b_in = Arrays.copyOfRange(data, 0, (len/2));
-      return b_in;
+      return null;
     }
 
   }
@@ -314,6 +395,10 @@ public class USBSIDDevice {
     private static int LIBUSB_OPTION_USE_USBDK = 1;
     private static short ACM_CTRL_DTR = 0x01;
     private static short ACM_CTRL_RTS = 0x02;
+
+    private static final Object out_lock = new Object();
+    private static volatile boolean out_pending = false;
+    private static volatile boolean out_ok = true;
 
     private static boolean kernel_isDetached = false;
     private static int result = -1;
@@ -371,6 +456,7 @@ public class USBSIDDevice {
 
       detachKernelDriver();
       configureDevice();
+      drainInL();  /* Drop replies left by an earlier process */
       initOutBuffer();
       us_isOpen = true;
       device = ldevice;
@@ -439,19 +525,32 @@ public class USBSIDDevice {
         logger.info("[USBSID] Unable to use devMemAlloc, allocating default");
         out_buffer = BufferUtils.allocateByteBuffer(len_out_buffer);
       }
+      out_pending = false;
       transfer_out = LibUsb.allocTransfer();
       LibUsb.fillBulkTransfer(transfer_out, devh, ep_out, out_buffer, usb_out, null, timeout);
     }
 
     private static void deinitOutBuffer()
     {
-      LibUsb.cancelTransfer(transfer_out);
-      LibUsb.freeTransfer(transfer_out);
-      try {
-        LibUsb.devMemFree(devh, out_buffer, len_out_buffer);
-      } catch (Exception e) {
-        logger.info("[USBSID] Unable to use devMemFree, freeing default");
-        out_buffer = null;
+      synchronized (out_lock) {
+        if (transfer_out == null) return;
+        if (out_pending) {
+          LibUsb.cancelTransfer(transfer_out);
+          waitPendingL(1000);
+        }
+        if (out_pending) {  /* Still in flight, transfer and buffer stay allocated */
+          transfer_out = null;
+          out_buffer = null;
+          return;
+        }
+        LibUsb.freeTransfer(transfer_out);
+        transfer_out = null;
+        try {
+          LibUsb.devMemFree(devh, out_buffer, len_out_buffer);
+        } catch (Exception e) {
+          logger.info("[USBSID] Unable to use devMemFree, freeing default");
+          out_buffer = null;
+        }
       }
     }
 
@@ -497,17 +596,44 @@ public class USBSIDDevice {
       kernel_isDetached = false;
     }
 
-    private static void asyncWriteL(byte[] buffer)
+    /* Handle events until the OUT transfer completes or the timeout passes */
+    private static boolean waitPendingL(int timeout_ms)
     {
-      try {
+      final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout_ms);
+      while (out_pending) {
+        if (System.nanoTime() - deadline > 0) return false;
+        LibUsb.handleEventsTimeout(ctx, 1000L);  /* us */
+      }
+      return true;
+    }
+
+    private static boolean awaitOutL(int timeout_ms)
+    {
+      synchronized (out_lock) {
+        return waitPendingL(timeout_ms) && out_ok;
+      }
+    }
+
+    private static boolean asyncWriteL(byte[] buffer)
+    {
+      synchronized (out_lock) {
+        if (transfer_out == null) return false;
+        /* The buffer belongs to libusb while a transfer is pending */
+        if (!waitPendingL(timeout)) throw new LibUsbException("[USBSID] Previous transfer pending", LibUsb.ERROR_BUSY);
+        out_buffer.clear();
         out_buffer.put(buffer);
+        while (out_buffer.hasRemaining()) out_buffer.put((byte)0);
+        out_buffer.clear();
+        out_ok = true;
+        out_pending = true;
         int result = LibUsb.submitTransfer(transfer_out);
-        LibUsb.handleEventsCompleted(ctx, null);
-        if (result != LibUsb.SUCCESS) throw(new LibUsbException("[USBSID] Transfer failed", result));
-      } catch (LibUsbException LUE) {
-        throw new LibUsbException(LUE.getMessage(), LUE.getErrorCode());
-      } finally {
-        out_buffer.position(0);
+        if (result != LibUsb.SUCCESS) {
+          out_pending = false;
+          out_ok = false;
+          throw new LibUsbException("[USBSID] Transfer failed", result);
+        }
+        LibUsb.handleEventsTimeout(ctx, 1000L);  /* us */
+        return out_ok;
       }
     }
 
@@ -519,6 +645,7 @@ public class USBSIDDevice {
         b.put(buffer);
         IntBuffer transfered = IntBuffer.allocate(1);
         result = LibUsb.bulkTransfer(devh, ep_out, b, transfered, timeout);
+        if (result == LibUsb.ERROR_NO_DEVICE) noteDeviceGone();
         if (result != LibUsb.SUCCESS) throw new LibUsbException("[USBSID] Transfer failed", result);
         result = LibUsb.handleEventsTimeout(null, timeout);
         if (result != LibUsb.SUCCESS) throw new LibUsbException("[USBSID] Unable to handle events", result);
@@ -527,24 +654,47 @@ public class USBSIDDevice {
       }
     }
 
-    private static byte[] syncReadL(byte[] buffer, int len)
+    /* Discard stale IN data, short timeout */
+    private static void drainInL()
+    {
+      final ByteBuffer junk = ByteBuffer.allocateDirect(128);
+      for (int i = 0; i < 8; i++) {
+        final IntBuffer got = IntBuffer.allocate(1);
+        final int r = LibUsb.bulkTransfer(devh, ep_in, junk, got, 15);
+        if (r == LibUsb.ERROR_PIPE || r == LibUsb.ERROR_OVERFLOW) {
+          LibUsb.clearHalt(devh, ep_in);
+          continue;
+        }
+        if (r != LibUsb.SUCCESS) break;  /* Timeout: nothing left */
+      }
+    }
+
+    /* Returns the received bytes, at most len */
+    private static byte[] syncReadL(byte[] buffer, int len, int timeout_ms)
       throws LibUsbException
     {
-      /* Beats me why this is, but hey it works ;) */
-      len *= 2; /* double the size of the read length for 2nd URB package */
       try {
         ByteBuffer b_out = ByteBuffer.allocateDirect(buffer.length);
         b_out.put(buffer);
         IntBuffer t_out = IntBuffer.allocate(1);
         int r_out = LibUsb.bulkTransfer(devh, ep_out, b_out, t_out, timeout);
+        if (r_out == LibUsb.ERROR_NO_DEVICE) noteDeviceGone();
         if (r_out != LibUsb.SUCCESS) throw new LibUsbException("[USBSID] OUT transfer failed", r_out);
-        ByteBuffer data = ByteBuffer.allocateDirect(len);
+        /* Beats me why this is, but hey it works ;) */
+        ByteBuffer data = ByteBuffer.allocateDirect(len * 2); /* double the size of the read length for 2nd URB package */
         IntBuffer t_in = IntBuffer.allocate(1);
-        int r_in = LibUsb.bulkTransfer(devh, ep_in, data, t_in, timeout);
-        if (r_in != LibUsb.SUCCESS) throw new LibUsbException("[USBSID] IN transfer failed", r_in);
-        byte[] b_temp = new byte[data.remaining()];
-        data.get(b_temp);
-        byte[] b_in = Arrays.copyOfRange(b_temp, 0, (len/2));
+        int r_in = LibUsb.bulkTransfer(devh, ep_in, data, t_in, timeout_ms);
+        if (r_in != LibUsb.SUCCESS) {
+          if (r_in == LibUsb.ERROR_NO_DEVICE) {
+            noteDeviceGone();
+          } else {
+            if (r_in == LibUsb.ERROR_PIPE || r_in == LibUsb.ERROR_OVERFLOW) LibUsb.clearHalt(devh, ep_in);
+            drainInL();  /* Drop a late reply */
+          }
+          throw new LibUsbException("[USBSID] IN transfer failed", r_in);
+        }
+        byte[] b_in = new byte[Math.max(0, Math.min(t_in.get(0), len))];
+        data.get(b_in);
         return b_in;
       } catch (LibUsbException LUE) {
         throw new LibUsbException(LUE.getMessage(), LUE.getErrorCode());
@@ -556,17 +706,22 @@ public class USBSIDDevice {
       @Override
       public void processTransfer(Transfer transfer)
       {
+        /* Keep the transfer on error or cancel, a later write reuses it */
         if(transfer.status() != LibUsb.TRANSFER_COMPLETED) {
           int result = transfer.status();
           if (result != LibUsb.TRANSFER_CANCELLED) {
-            logger.severe(MessageFormat.format("[USBSID] Warning: transfer out interrupted with status {0}, {1}: {2}\r", result, LibUsb.errorName(result), LibUsb.strError(result)));
+            logger.severe(MessageFormat.format("[USBSID] Warning: transfer out interrupted with status {0}\r", result));
+            out_ok = false;
+            noteOutError(result == LibUsb.TRANSFER_NO_DEVICE);
           }
-          LibUsb.freeTransfer(transfer);
+          out_pending = false;
           return;
         }
+        noteOutOk();
         if (transfer.actualLength() != len_out_buffer) {
           logger.warning(MessageFormat.format("[USBSID] Sent data length {0} is different from the defined buffer length: {1} or actual length {2}\r", transfer.length(), 64, transfer.actualLength()));
         }
+        out_pending = false;
       }
     };
 
@@ -575,6 +730,45 @@ public class USBSIDDevice {
   public static boolean isOpen()
   {
     return us_isOpen;
+  }
+
+  /**
+   * @return true when the device is unplugged or OUT transfers keep failing,
+   *         close and open the device again
+   */
+  public static boolean isDeviceLost()
+  {
+    return us_deviceLost;
+  }
+
+  /* Count of failed OUT transfers since start */
+  static long outErrorCount()
+  {
+    return us_outErrors;
+  }
+
+  static synchronized void resetLinkState()
+  {
+    us_deviceLost = false;
+    us_outFailures = 0;
+  }
+
+  static synchronized void noteOutOk()
+  {
+    us_outFailures = 0;
+  }
+
+  static synchronized void noteOutError(boolean noDevice)
+  {
+    us_outErrors++;
+    us_outFailures++;
+    if (noDevice || us_outFailures >= MAX_OUT_FAILURES) noteDeviceGone();
+  }
+
+  static synchronized void noteDeviceGone()
+  {
+    if (!us_deviceLost) logger.severe("[USBSID] Device lost, close and open the device again");
+    us_deviceLost = true;
   }
 
   public static boolean isWinblows()
@@ -627,6 +821,7 @@ public class USBSIDDevice {
   public static void open_USBSID()
   {
     if (!us_overrideDriver) setDriverType();
+    resetLinkState();
     if (us_isUSBX) {
       try {
         USBX.openUSBX();
@@ -664,23 +859,66 @@ public class USBSIDDevice {
     }
   }
 
+  /**
+   * Send a packet without waiting for completion. Transfer errors are logged
+   * and counted, see isDeviceLost().
+   *
+   * @param buffer packet, at most 64 bytes
+   */
   public static void asyncWrite(byte[] buffer)
   {
+    writeOut(buffer);
+  }
+
+  /**
+   * Like asyncWrite() with a result, does not throw.
+   *
+   * @param buffer packet, at most 64 bytes
+   * @return true when the packet is accepted for transfer, a later completion
+   *         error shows in isDeviceLost()
+   */
+  public static boolean tryAsyncWrite(byte[] buffer)
+  {
+    try {
+      return writeOut(buffer);
+    } catch (RuntimeException E) {
+      logger.warning("[USBSID] Exception occured: " + E);
+      noteOutError(false);
+    }
+    return false;
+  }
+
+  private static boolean writeOut(byte[] buffer)
+  {
+    final Predicate<byte[]> sink = us_testSink;
+    if (sink != null) return sink.test(buffer);
     if (us_isUSBX) {
       try {
-        USBX.asyncWriteX(buffer);
+        return USBX.asyncWriteX(buffer);
       } catch (UsbException UE) {
         logger.warning("[USBSID] Exception occured: " + UE);
         UE.printStackTrace();
+        noteOutError(false);
       }
     } else if (us_isLIBUSB) {
       try {
-        USBL.asyncWriteL(buffer);
+        return USBL.asyncWriteL(buffer);
       } catch (LibUsbException LUE) {
         logger.warning("[USBSID] Exception occured: " + LUE);
         LUE.printStackTrace();
+        noteOutError(LUE.getErrorCode() == LibUsb.ERROR_NO_DEVICE);
       }
     }
+    return false;
+  }
+
+  /* Wait until all accepted writes completed, false on timeout or error */
+  static boolean awaitWrites(int timeout_ms)
+  {
+    if (us_testSink != null) return true;
+    if (us_isUSBX) return USBX.awaitOutX(timeout_ms);
+    if (us_isLIBUSB) return USBL.awaitOutL(timeout_ms);
+    return false;
   }
 
   public static void syncWrite(byte[] buffer)
@@ -704,22 +942,68 @@ public class USBSIDDevice {
 
   public static byte[] syncRead(byte[] buffer, int len)
   {
-    byte[] r = null; // new byte[len];
-    if (us_isUSBX) {
-      try {
-        r = USBX.syncReadX(buffer, len);
-      } catch (UsbException UE) {
-        logger.warning("[USBSID] Exception occured: " + UE);
-        UE.printStackTrace();
+    return syncRead(buffer, len, 0);
+  }
+
+  /**
+   * Write a buffer and read the reply.
+   *
+   * @param buffer request bytes
+   * @param len reply length in bytes
+   * @param timeout_ms reply timeout in ms, 0 or less selects the default
+   *        (libusb 2 s, javax.usb 10 s)
+   * @return len bytes, zero filled after a short reply, null when the javax.usb
+   *         path fails or times out and when the request lock stays busy
+   * @throws RuntimeException when the libusb path fails or times out
+   */
+  public static byte[] syncRead(byte[] buffer, int len, int timeout_ms)
+  {
+    final byte[] r = syncReadActual(buffer, len, timeout_ms);
+    return (r == null) ? null : Arrays.copyOf(r, len);
+  }
+
+  /**
+   * Like syncRead() with the received length: a short reply returns a shorter
+   * array. Request and reply pairs run one at a time.
+   *
+   * @param buffer request bytes
+   * @param len maximum reply length in bytes
+   * @param timeout_ms reply timeout in ms, 0 or less selects the default
+   * @return the received bytes, see syncRead() for failures
+   */
+  public static byte[] syncReadActual(byte[] buffer, int len, int timeout_ms)
+  {
+    final int wait_ms = (timeout_ms > 0) ? timeout_ms
+      : (us_isUSBX ? USBX_REPLY_TIMEOUT_MS : USBL.timeout);
+    try {
+      if (!us_requestLock.tryLock()
+          && !us_requestLock.tryLock((long)wait_ms + LOCK_SLACK_MS, TimeUnit.MILLISECONDS)) {
+        logger.warning("[USBSID] Another request is pending, read skipped");
+        return null;
       }
-    } else if (us_isLIBUSB) {
-      try {
-        r = USBL.syncReadL(buffer, len);
-      } catch (LibUsbException LUE) {
-        throw new RuntimeException("[USBSID] syncRead failed: " + LUE.getMessage() + " (libusb error " + LUE.getErrorCode() + ")", LUE);
-      }
+    } catch (InterruptedException IE) {
+      Thread.currentThread().interrupt();
+      return null;
     }
-   return r;
+    try {
+      if (us_isUSBX) {
+        try {
+          return USBX.syncReadX(buffer, len, wait_ms);
+        } catch (UsbException UE) {
+          logger.warning("[USBSID] Exception occured: " + UE);
+          UE.printStackTrace();
+        }
+      } else if (us_isLIBUSB) {
+        try {
+          return USBL.syncReadL(buffer, len, wait_ms);
+        } catch (LibUsbException LUE) {
+          throw new RuntimeException("[USBSID] syncRead failed: " + LUE.getMessage() + " (libusb error " + LUE.getErrorCode() + ")", LUE);
+        }
+      }
+      return null;
+    } finally {
+      us_requestLock.unlock();
+    }
   }
 
   public static void sendCommand(byte command, Byte...subcommands)
@@ -769,6 +1053,54 @@ public class USBSIDDevice {
     byte[] result = null;
     result = syncRead(message, len);
     return result;
+  }
+
+  /**
+   * Send a config command and read its reply with a reply timeout.
+   *
+   * @param command config sub command, byte 1
+   * @param len reply length in bytes
+   * @param timeout_ms reply timeout in ms
+   * @param args bytes 2 to 5 of the request
+   * @return reply bytes, see syncRead()
+   */
+  public static byte[] rwConfigCommandTimeout(
+    int command,
+    int len,
+    int timeout_ms,
+    Byte...args)
+  {
+    return syncRead(configMessage(command, args), len, timeout_ms);
+  }
+
+  /**
+   * Like rwConfigCommandTimeout() with the received length.
+   *
+   * @param command config sub command, byte 1
+   * @param len maximum reply length in bytes
+   * @param timeout_ms reply timeout in ms
+   * @param args bytes 2 to 5 of the request
+   * @return the received bytes, see syncReadActual()
+   */
+  public static byte[] rwConfigCommandActual(
+    int command,
+    int len,
+    int timeout_ms,
+    Byte...args)
+  {
+    return syncReadActual(configMessage(command, args), len, timeout_ms);
+  }
+
+  /* 6 byte config command packet, missing args are 0 */
+  private static byte[] configMessage(int command, Byte...args)
+  {
+    byte[] message = new byte[6];
+    message[0] = (byte) ((Cmd.COMMAND.get() << 6) | Cmd.CONFIG.get()); /* config command */
+    message[1] = (byte) (command);
+    for (int i = 0; i < 4; i++) {
+      message[2 + i] = (args.length > i) ? (byte) args[i] : 0;
+    }
+    return message;
   }
 
 }
