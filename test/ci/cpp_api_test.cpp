@@ -67,6 +67,9 @@ int main(void)
     check(us.USBSID_SendConfig(US_FEATURES, 0, 0, 0, 0) == -1, "sendconfig without connection");
     check(us.USBSID_GetFeatures() == -1, "getfeatures without connection");
     check(us.USBSID_GetFirmwareVersionInt() == -1, "getfirmwareversionint without connection");
+    USBSID_CloneCaps caps;
+    check(caps.variants_fmopl == 0 && CLONE_CAPF_SKPICO_U64 == 0x80, "clone caps defaults");
+    check(us.USBSID_CloneGetCaps(1, 1, &caps) == -1, "clonegetcaps without connection");
     check(us.USBSID_UploadTune(items, sizeof items, UPLOAD_FILE_SID) == -1, "uploadtune without connection");
     check(us.USBSID_UploadTune(nullptr, 4, UPLOAD_FILE_SID) == -1, "uploadtune NULL data");
     check(us.USBSID_PlayerSetPlaytime(1000) == -1, "playersetplaytime without connection");

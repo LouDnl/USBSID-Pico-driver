@@ -80,6 +80,26 @@ extern "C" {
    */
   int enumerate_USBSID(USBSIDdevinfo *out, int max);
 
+  /* Reply of cloneset_USBSID(), status is CloneStatus (0 = OK) */
+  typedef struct {
+    uint8_t status;     /* CloneStatus */
+    uint8_t type;       /* SIDType in board config after call */
+    uint8_t variant;    /* Variant applied, 0 = chip default */
+    uint8_t persisted;  /* 1 = change stored by chip and board config */
+  } USBSIDcloneresult;
+
+  /* Reply of clonecaps_USBSID(), mask bit n = value n */
+  typedef struct {
+    uint8_t chip_type;      /* Socket ChipType */
+    uint8_t sid_types;      /* SIDType mask: 0x04 8580, 0x08 6581, 0x10 FMOpl */
+    uint8_t variants_8580;  /* 8580 variant mask, bit 0 = chip default */
+    uint8_t variants_6581;  /* 6581 variant mask, bit 0 = chip default */
+    uint8_t persistence;    /* ClonePersist */
+    uint8_t flags;          /* CloneCapsFlags, 0x80 = SIDKick-pico Ultimate64 firmware */
+    uint8_t status;         /* CloneStatus, other fields are 0 unless OK */
+    uint8_t variants_fmopl; /* FMOpl variant mask, bit 0 = chip default */
+  } USBSIDclonecaps;
+
   /* USBSID Interface for use in STD C applications */
   typedef void * USBSIDitf;
   USBSIDitf create_USBSID(void);  /* NULL on allocation failure */
@@ -106,6 +126,10 @@ extern "C" {
   int getaudiolock_USBSID(USBSIDitf);                                           /* 1 locked, 0 unlocked, -1 on failure */
   int setstereosave_USBSID(USBSIDitf, int state, bool save);                    /* state read back, -1 on failure */
   int lockaudio_USBSID(USBSIDitf, bool lock, bool save);                        /* bytes sent or -1 */
+  int cloneset_USBSID(USBSIDitf, int socket, int sid, uint8_t type,
+                      uint8_t variant, USBSIDcloneresult *out);                 /* socket/sid 1 or 2, type 2 = 8580, 3 = 6581, 4 = FMOpl, 0 on reply (check out->status) or -1, waits up to 10 s */
+  int clonesync_USBSID(USBSIDitf, uint8_t socket_mask, uint8_t *out);           /* mask bit 0/1 = socket 1/2, 0 = both, out = USBSID_CLONE_REPLY_LEN CloneStatus bytes, 0 or -1, waits up to 30 s */
+  int clonecaps_USBSID(USBSIDitf, int socket, int sid, USBSIDclonecaps *out);   /* socket/sid 1 or 2, 0 on reply (check out->status) or -1 */
   int getpcbversionstring_USBSID(USBSIDitf, char *buff, size_t len);            /* string length or -1 */
   int getfirmwareversionstring_USBSID(USBSIDitf, char *buff, size_t len);       /* string length or -1 */
   int readfullconfig_USBSID(USBSIDitf, uint8_t *cfg);                           /* USBSID_CONFIG_LEN bytes, 64 or -1 */
@@ -160,7 +184,8 @@ extern "C" {
   /* Synchronous direct */
   void writesingle_USBSID(USBSIDitf, unsigned char *buff, size_t len);
   unsigned char readsingle_USBSID(USBSIDitf, uint8_t reg);
-  int readmulti_USBSID(USBSIDitf, const uint8_t *regs, uint8_t *out, int n);  /* n (1-63) registers, one round trip, n or -1 */
+  int readmulti_USBSID(USBSIDitf, const uint8_t *regs, uint8_t *out, int n);            /* n (1-63) registers, one round trip, n or -1 */
+  int readtimeout_USBSID(USBSIDitf, uint8_t reg, uint8_t *value, unsigned timeout_ms);  /* bounded reply wait, 0 on reply or -1, value untouched on failure */
 
 #ifdef USBSID_SID_STREAM
   /* SID stream (firmware with USBSID_FEATURE_SIDSTREAM), threaded and unthreaded */
@@ -168,7 +193,7 @@ extern "C" {
   int streamstart_USBSID(USBSIDitf, int rate_hz, uint8_t sid_mask);
   int streamstop_USBSID(USBSIDitf);                                   /* 0, -1 for NULL */
   bool streamrunning_USBSID(USBSIDitf);
-  int streamquery_USBSID(USBSIDitf, uint8_t *info);                  /* USBSID_STREAM_INFO_LEN bytes, 0 or -1 */
+  int streamquery_USBSID(USBSIDitf, uint8_t *info);                   /* USBSID_STREAM_INFO_LEN bytes, 0 or -1 */
   int readcached_USBSID(USBSIDitf, uint8_t reg);                      /* 0-255, -1 when no data for that SID */
   int getsidmemory_USBSID(USBSIDitf, uint8_t *out);                   /* 128 bytes, mask of SIDs with data or -1 */
   bool getstreamstate_USBSID(USBSIDitf, int sid, USBSIDstreamstate *state);

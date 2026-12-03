@@ -57,6 +57,13 @@ int main(void)
   check(sendcommand_USBSID(NULL, items, 4) == -1, "sendcommand NULL");
   check(readresponse_USBSID(NULL, cfg, 1) == -1, "readresponse NULL");
   check(readmulti_USBSID(NULL, items, cfg, 1) == -1, "readmulti NULL");
+  {
+    USBSIDclonecaps caps;
+    memset(&caps, 0, sizeof caps);
+    caps.variants_fmopl = 0x01;
+    check(clonecaps_USBSID(NULL, 1, 1, &caps) == -1 && caps.variants_fmopl == 0x01,
+          "clonecaps NULL");
+  }
 #ifdef USBSID_SID_STREAM
   check(streamstart_USBSID(NULL, 0, 0) == -1, "streamstart NULL");
   check(streamstop_USBSID(NULL) == -1, "streamstop NULL");
@@ -107,6 +114,10 @@ int main(void)
   check(sendcommand_USBSID(us, items, 4) == -1, "sendcommand without connection");
   check(readresponse_USBSID(us, cfg, 1) == -1, "readresponse without connection");
   check(readmulti_USBSID(us, items, cfg, 1) == -1, "readmulti without connection");
+  {
+    USBSIDclonecaps caps;
+    check(clonecaps_USBSID(us, 1, 1, &caps) == -1, "clonecaps without connection");
+  }
 #ifdef USBSID_SID_STREAM
   {
     uint8_t mem[128];

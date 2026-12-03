@@ -196,6 +196,27 @@ namespace USBSID_NS
   typedef void (*USBSID_StreamCallback)(const uint8_t *frame, int len, void *user);
 #endif /* USBSID_SID_STREAM */
 
+  /* Clone chip SID type commands, status values are CloneStatus */
+
+  /* Reply of USBSID_CloneSetSidType() */
+  struct USBSID_CloneResult {
+    uint8_t status = 0;     /* CloneStatus, CLONE_OK on success */
+    uint8_t type = 0;       /* SIDType in board config after call */
+    uint8_t variant = 0;    /* Variant applied, 0 = chip default */
+    uint8_t persisted = 0;  /* 1 = change stored by chip and board config */
+  };
+
+  /* Reply of USBSID_CloneGetCaps(), mask bit n = value n */
+  struct USBSID_CloneCaps {
+    uint8_t chip_type = 0;       /* Socket ChipType */
+    uint8_t sid_types = 0;       /* SIDType mask: 0x04 8580, 0x08 6581, 0x10 FMOpl */
+    uint8_t variants_8580 = 0;   /* 8580 variant mask, bit 0 = chip default */
+    uint8_t variants_6581 = 0;   /* 6581 variant mask, bit 0 = chip default */
+    uint8_t persistence = 0;     /* ClonePersist */
+    uint8_t flags = 0;           /* CloneCapsFlags */
+    uint8_t status = 0;          /* CloneStatus, other fields are 0 unless CLONE_OK */
+    uint8_t variants_fmopl = 0;  /* FMOpl variant mask, bit 0 = chip default */
+  };
 
   /* Ringbuffer related */
 
@@ -476,8 +497,10 @@ namespace USBSID_NS
 
       /* Request/reply, bounded reply timeouts in ms */
       enum {
-        QUERY_TIMEOUT_MS  = 500,    /* Config queries */
-        DETECT_TIMEOUT_MS = 10000,  /* Detection, board runs its routines before the reply */
+        QUERY_TIMEOUT_MS      = 500,    /* Config queries */
+        DETECT_TIMEOUT_MS     = 10000,  /* Detection, board runs its routines before the reply */
+        CLONE_SET_TIMEOUT_MS  = 10000,  /* Clone SID type set, chip sequence and verify retry */
+        CLONE_SYNC_TIMEOUT_MS = 30000,  /* Clone sync, up to two chip sequences and saves */
       };
       int USBSID_Query(uint8_t sub, uint8_t a, uint8_t b, uint8_t c, uint8_t d,  /* Send config command and read want reply bytes under cmd_mutex */
                        unsigned char *reply, size_t want, int timeout_ms);       /* Bytes read or -1 */
@@ -539,10 +562,17 @@ namespace USBSID_NS
       int USBSID_GetAudioLock(void);                                           /* READ_CONFIG byte 58, 1 locked, 0 unlocked, -1 on failure */
       int USBSID_SetStereoSave(int state, bool save);                          /* SET_AUDIO with save flag, returns state read back with GET_AUDIO or -1 */
       int USBSID_LockAudio(bool lock, bool save);                              /* LOCK_AUDIO, bytes sent or -1 */
+      int USBSID_CloneSetSidType(int socket, int sid, uint8_t type,
+                                 uint8_t variant, USBSID_CloneResult *out);    /* CLONE_SET_SIDTYPE, socket/sid 1 or 2, type SIDType, 0 on reply (check out->status) or -1 */
+      int USBSID_CloneSync(uint8_t socket_mask,
+                           uint8_t out[USBSID_CLONE_REPLY_LEN]);               /* CLONE_SYNC, mask bit 0/1 = socket 1/2, 0 = both, out = CloneStatus per SID (0xFF = not selected), 0 or -1 */
+      int USBSID_CloneGetCaps(int socket, int sid, USBSID_CloneCaps *out);     /* CLONE_CAPS, socket/sid 1 or 2, 0 on reply (check out->status) or -1 */
 
       /* Synchronous direct */
       void USBSID_SingleWrite(unsigned char *buff, size_t len);                /* Single write buffer of size_t ~ e.g. config writing */
       unsigned char USBSID_SingleRead(uint8_t reg);                            /* Single read register, return result */
+      int USBSID_ReadTimeout(uint8_t reg, uint8_t *value,
+                             unsigned timeout_ms);                             /* Bounded reply wait, 0 on reply or -1, value untouched on failure */
       int USBSID_ReadMulti(const uint8_t *regs, uint8_t *out, int n);          /* Read n (1-63) registers in one round trip, returns n or -1 */
       unsigned char USBSID_SingleReadConfig(unsigned char *buff, size_t len);  /* Single to buffer of specified length ~ e.g. config reading */
       int USBSID_ReadConfig(unsigned char *buff, size_t len);                  /* Single to buffer of specified length ~ returns size of data */

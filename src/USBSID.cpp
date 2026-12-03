@@ -731,6 +731,32 @@ unsigned char USBSID_Class::USBSID_SingleRead(uint8_t reg)
 }
 
 /**
+ * @brief Read one SID register with bounded reply wait
+ *
+ * Bypasses ringbuffer: order against queued writes is undefined
+ *
+ * @param reg SID local register address
+ * @param value Receives register value, untouched on failure
+ * @param timeout_ms Reply timeout in milliseconds, request send excluded
+ * @return 0 on reply, -1 on invalid argument, transport failure or timeout
+ */
+int USBSID_Class::USBSID_ReadTimeout(uint8_t reg, uint8_t *value, unsigned timeout_ms)
+{
+  if (!us_PortIsOpen || value == NULL) return -1;
+  unsigned char buff[3] = {(READ << 6), reg, 0};
+  unsigned char reply[1] = {0};
+  int got = -1;
+  pthread_mutex_lock(&cmd_mutex);
+  if (USBSID_SendCommand(buff, sizeof(buff)) == (int)sizeof(buff)) {
+    got = LIBUSB_ReadReply(reply, sizeof(reply), (int)timeout_ms);
+  }
+  pthread_mutex_unlock(&cmd_mutex);
+  if (got != (int)sizeof(reply)) return -1;
+  *value = reply[0];
+  return 0;
+}
+
+/**
  * @brief Read n registers in one round trip (batch READ), returns n or -1 on failure
  *
  * Registers are read back to back in the given order
@@ -846,6 +872,84 @@ int USBSID_Class::USBSID_ReadResponse(unsigned char *buff, size_t len)
     return -1;
   }
   return actual_length;
+}
+
+/**
+ * @brief Request SID type on one clone chip SID
+ *
+ * Blocks up to CLONE_SET_TIMEOUT_MS. Board config changes only if
+ * out->status is CLONE_OK
+ *
+ * @param socket Socket 1 or 2
+ * @param sid SID 1 or 2 of socket
+ * @param type SIDType: 2 = 8580, 3 = 6581, 4 = FMOpl
+ * @param variant Chip variant, 0 = chip default
+ * @param out Receives reply, may be NULL
+ * @return 0 on reply, -1 on invalid argument, transport failure or timeout
+ */
+int USBSID_Class::USBSID_CloneSetSidType(int socket, int sid, uint8_t type, uint8_t variant,
+                                         USBSID_CloneResult *out)
+{
+  if (!us_PortIsOpen) return -1;
+  if (socket < 1 || socket > 2 || sid < 1 || sid > 2) return -1;
+  unsigned char reply[USBSID_CLONE_REPLY_LEN] = {0};
+  if (USBSID_Query(CLONE_SET_SIDTYPE, (uint8_t)socket, (uint8_t)sid, type, variant,
+                   reply, sizeof(reply), CLONE_SET_TIMEOUT_MS) != (int)sizeof(reply)) return -1;
+  if (out != NULL) {
+    out->status = reply[0];
+    out->type = reply[1];
+    out->variant = reply[2];
+    out->persisted = reply[3];
+  }
+  return 0;
+}
+
+/**
+ * @brief Push board SID types to clone chips and save
+ *
+ * Blocks up to CLONE_SYNC_TIMEOUT_MS
+ *
+ * @param socket_mask Bit 0 = socket 1, bit 1 = socket 2, 0 = both
+ * @param out Receives CloneStatus of S1 SID1, S1 SID2, S2 SID1, S2 SID2,
+ *        0xFF = socket not selected
+ * @return 0 on reply, -1 on invalid argument, transport failure or timeout
+ */
+int USBSID_Class::USBSID_CloneSync(uint8_t socket_mask, uint8_t out[USBSID_CLONE_REPLY_LEN])
+{
+  if (!us_PortIsOpen || out == NULL) return -1;
+  unsigned char reply[USBSID_CLONE_REPLY_LEN] = {0};
+  if (USBSID_Query(CLONE_SYNC, socket_mask, 0, 0, 0,
+                   reply, sizeof(reply), CLONE_SYNC_TIMEOUT_MS) != (int)sizeof(reply)) return -1;
+  memcpy(out, reply, sizeof(reply));
+  return 0;
+}
+
+/**
+ * @brief Read clone capabilities of one SID
+ *
+ * @param socket Socket 1 or 2
+ * @param sid SID 1 or 2 of socket
+ * @param out Receives reply, may be NULL
+ * @return 0 on reply, -1 on invalid argument, transport failure or timeout
+ */
+int USBSID_Class::USBSID_CloneGetCaps(int socket, int sid, USBSID_CloneCaps *out)
+{
+  if (!us_PortIsOpen) return -1;
+  if (socket < 1 || socket > 2 || sid < 1 || sid > 2) return -1;
+  unsigned char reply[USBSID_CLONE_CAPS_LEN] = {0};
+  if (USBSID_Query(CLONE_CAPS, (uint8_t)socket, (uint8_t)sid, 0, 0,
+                   reply, sizeof(reply), QUERY_TIMEOUT_MS) != (int)sizeof(reply)) return -1;
+  if (out != NULL) {
+    out->chip_type = reply[0];
+    out->sid_types = reply[1];
+    out->variants_8580 = reply[2];
+    out->variants_6581 = reply[3];
+    out->persistence = reply[4];
+    out->flags = reply[5];
+    out->status = reply[6];
+    out->variants_fmopl = reply[7];
+  }
+  return 0;
 }
 
 /**

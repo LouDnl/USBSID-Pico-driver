@@ -177,6 +177,38 @@ extern "C"
     if( p == NULL ) return -1;
     return ((USBSID_Class*)p)->USBSID_LockAudio(lock, save);
   };
+  int cloneset_USBSID(USBSIDitf p, int socket, int sid, uint8_t type, uint8_t variant, USBSIDcloneresult *out) {
+    if( p == NULL ) return -1;
+    USBSID_CloneResult res;
+    int rc = ((USBSID_Class*)p)->USBSID_CloneSetSidType(socket, sid, type, variant, &res);
+    if( rc == 0 && out != NULL ) {
+      out->status = res.status;
+      out->type = res.type;
+      out->variant = res.variant;
+      out->persisted = res.persisted;
+    }
+    return rc;
+  };
+  int clonesync_USBSID(USBSIDitf p, uint8_t socket_mask, uint8_t *out) {
+    if( p == NULL || out == NULL ) return -1;
+    return ((USBSID_Class*)p)->USBSID_CloneSync(socket_mask, out);
+  };
+  int clonecaps_USBSID(USBSIDitf p, int socket, int sid, USBSIDclonecaps *out) {
+    if( p == NULL ) return -1;
+    USBSID_CloneCaps caps;
+    int rc = ((USBSID_Class*)p)->USBSID_CloneGetCaps(socket, sid, &caps);
+    if( rc == 0 && out != NULL ) {
+      out->chip_type = caps.chip_type;
+      out->sid_types = caps.sid_types;
+      out->variants_8580 = caps.variants_8580;
+      out->variants_6581 = caps.variants_6581;
+      out->persistence = caps.persistence;
+      out->flags = caps.flags;
+      out->status = caps.status;
+      out->variants_fmopl = caps.variants_fmopl;
+    }
+    return rc;
+  };
   int getpcbversionstring_USBSID(USBSIDitf p, char *buff, size_t len) {
     if( p == NULL ) return -1;
     return ((USBSID_Class*)p)->USBSID_GetPCBVersionString(buff, len);
@@ -274,6 +306,10 @@ extern "C"
   int readmulti_USBSID(USBSIDitf p, const uint8_t *regs, uint8_t *out, int n){
     if( p == NULL ) return -1;
     return ((USBSID_Class*)p)->USBSID_ReadMulti(regs, out, n);
+  };
+  int readtimeout_USBSID(USBSIDitf p, uint8_t reg, uint8_t *value, unsigned timeout_ms){
+    if( p == NULL || value == NULL ) return -1;
+    return ((USBSID_Class*)p)->USBSID_ReadTimeout(reg, value, timeout_ms);
   };
 #ifdef USBSID_SID_STREAM
   int streamstart_USBSID(USBSIDitf p, int rate_hz, uint8_t sid_mask){
