@@ -15,6 +15,18 @@ For native C applications refer to [USBSIDManagerInterface.h](src/USBSIDManagerI
 # Java API
 See the interface file for available functions [IUSBSID.java](java/usbsid-usb-driver-library-java/src/main/java/usbsid/IUSBSID.java).  
 
+## Board selection
+Driver 1.3.0 adds four static methods in [USBSIDDevice.java](java/usbsid-usb-driver-library-java/src/main/java/usbsid/USBSIDDevice.java). Without target, `new USBSID()` + `USBSID_init()` opens first board found.  
+
+| Method | Description |
+|---|---|
+| `List<DeviceInfo> enumerate_USBSID()` | List attached boards in bus and port path order: `serial`, `product`, `bus`, `portPath` (`portPathString()`), `index`. Opens each board briefly, claims none |
+| `void settargetserial_USBSID(String serial)` | Select board by serial number, case insensitive. Empty or null: no serial target. Wins over index target |
+| `void settargetindex_USBSID(int index)` | Select board by `index`, negative: no index target. libusb drivers only: usbx without serial target fails to open |
+| `String getserial_USBSID()` | Return serial number of open board, empty when closed or unreadable |
+
+Target applies to every following open until changed. Open fails when no board matches. Windows with non-default driver (default: UsbDk): call `setdriver_USBSID()` before `enumerate_USBSID()`.  
+
 # Javascript
 A Javascript driver example around [USBSID-Player](https://github.com/LouDnl/USBSID-Player) can be found in the main repo [examples dir](https://github.com/LouDnl/USBSID-Pico/examples/config-tool-web/uspico).  
 Two older examples with jsSID are in the [Javascript](https://github.com/LouDnl/USBSID-Pico-driver/javascript).  
