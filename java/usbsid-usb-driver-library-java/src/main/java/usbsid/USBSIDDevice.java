@@ -39,13 +39,18 @@
 package usbsid;
 
 // import java.io.*;
+import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.text.MessageFormat;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.logging.Logger;
 
@@ -77,6 +82,8 @@ import javax.usb.UsbIrp;
 import javax.usb.UsbAbortException;
 import javax.usb.UsbDisconnectedException;
 import javax.usb.UsbPlatformException;
+import javax.usb.UsbPort;
+import javax.usb.UsbServices;
 import javax.usb.event.UsbPipeDataEvent;
 import javax.usb.event.UsbPipeErrorEvent;
 import javax.usb.event.UsbPipeListener;
@@ -140,6 +147,58 @@ public class USBSIDDevice {
   /* Replaces the USB OUT path when set, for tests without a board */
   static volatile Predicate<byte[]> us_testSink = null;
 
+  /* Board to open: serial wins over index, empty and -1 select first match */
+  static volatile String us_targetSerial = "";
+  static volatile int us_targetIndex = -1;
+  /* Serial of open board */
+  private static volatile String us_openedSerial = "";
+
+  /** Maximum hubs between root hub and board, board included */
+  private static final int MAX_PORT_DEPTH = 8;
+
+  /** One attached board, see enumerate_USBSID() */
+  public static final class DeviceInfo
+  {
+    /** Serial number, empty when unreadable */
+    public final String serial;
+    /** Product string, empty when unreadable. */
+    public final String product;
+    /** USB bus number, 0 when unknown. */
+    public final int bus;
+    /** Port numbers from root hub to board, unmodifiable, empty when unknown */
+    public final List<Integer> portPath;
+    /** Position in bus and port path order, see settargetindex_USBSID() */
+    public final int index;
+
+    public DeviceInfo(String serial, String product, int bus, List<Integer> portPath, int index)
+    {
+      this.serial = (serial == null) ? "" : serial;
+      this.product = (product == null) ? "" : product;
+      this.bus = bus;
+      this.portPath = (portPath == null) ? Collections.<Integer>emptyList()
+        : Collections.unmodifiableList(new ArrayList<Integer>(portPath));
+      this.index = index;
+    }
+
+    /** @return port path joined with dots, for example "1.4" */
+    public String portPathString()
+    {
+      final StringBuilder path = new StringBuilder();
+      for (Integer port : portPath) {
+        if (path.length() > 0) path.append('.');
+        path.append(port.intValue());
+      }
+      return path.toString();
+    }
+
+    @Override
+    public String toString()
+    {
+      return "board " + index + ": serial " + serial + " @ bus=" + bus
+        + " port=" + portPathString() + " product " + product;
+    }
+  }
+
   private class USBX {
 
     /* javax.usb */
@@ -171,15 +230,19 @@ public class USBSIDDevice {
       }
     };
 
-    private static void openUSBX()
+    private static synchronized void openUSBX()
       throws UsbException
     {
       logger.info("[USBSID] Using USBX");
-      xdevice = findUSBSIDX(
-          UsbHostManager.getUsbServices().getRootUsbHub());
+      final String serial = us_targetSerial;
+      if (!usbxTargetSupported(serial, us_targetIndex)) {
+          logger.warning("[USBSID] A target index needs a libusb driver, set a target serial number");
+          return;
+      }
+      xdevice = findUSBSIDX(rootHubX(), serial);
       if (xdevice == null)
       {
-          logger.warning("[USBSID] USBSID-Pico not found");
+          logNotFound(serial, -1);
           return;
       }
       device = xdevice;
@@ -211,10 +274,11 @@ public class USBSIDDevice {
       ep_in = iface.getUsbEndpoint(US_EPIN);
       pipe_in = ep_in.getUsbPipe();
       pipe_in.open();
+      us_openedSerial = readStringX(xdevice, true);
       us_isOpen = true;
     }
 
-    private static void closeUSBX()
+    private static synchronized void closeUSBX()
       throws UsbException
     {
       us_isOpen = false;
@@ -285,25 +349,117 @@ public class USBSIDDevice {
       return null;
     }
 
-    private static UsbDevice findUSBSIDX(UsbHub hub)
+    /* Rescan device tree for plug changes, return its root */
+    private static UsbHub rootHubX()
       throws UsbException
     {
-      UsbDevice usbsidpico = null;
-      for (UsbDevice xdevice: (List<UsbDevice>) hub.getAttachedUsbDevices())
+      final UsbServices services = UsbHostManager.getUsbServices();
+      if (services instanceof org.usb4java.javax.Services) {
+        try {
+          ((org.usb4java.javax.Services) services).scan();
+        } catch (RuntimeException e) {
+          logger.fine("[USBSID] USB device scan failed: " + e);
+        }
+      }
+      return services.getRootUsbHub();
+    }
+
+    /* Collect all boards below hub in tree order */
+    private static void collectUSBSIDX(UsbHub hub, List<UsbDevice> found)
+    {
+      for (Object attached : hub.getAttachedUsbDevices())
         {
-          if (xdevice.isUsbHub())
+          final UsbDevice dev = (UsbDevice) attached;
+          if (dev.isUsbHub())
           {
-            usbsidpico = findUSBSIDX((UsbHub) xdevice);
-            if (usbsidpico != null) return usbsidpico;
+            collectUSBSIDX((UsbHub) dev, found);
           }
           else
           {
-            UsbDeviceDescriptor desc = xdevice.getUsbDeviceDescriptor();
+            final UsbDeviceDescriptor desc = dev.getUsbDeviceDescriptor();
             if (desc.idVendor() == VENDOR_ID &&
-                desc.idProduct() == PRODUCT_ID) return xdevice;
+                desc.idProduct() == PRODUCT_ID) found.add(dev);
           }
         }
-        return null;
+    }
+
+    /* Find first board in tree order, or board matching serial */
+    private static UsbDevice findUSBSIDX(UsbHub hub, String serial)
+    {
+      final List<UsbDevice> found = new ArrayList<UsbDevice>();
+      collectUSBSIDX(hub, found);
+      final UsbDevice target =
+        selectDevice(found, null, dev -> readStringX(dev, true), serial, -1);
+      for (UsbDevice dev : found) {
+        if (dev != target) releaseHandleX(dev);
+      }
+      return target;
+    }
+
+    /* Read serial or product string, empty when unreadable. usb4java-javax
+       keeps device handle open, see releaseHandleX() */
+    private static String readStringX(UsbDevice dev, boolean serial)
+    {
+      try {
+        return cleanString(serial ? dev.getSerialNumberString() : dev.getProductString());
+      } catch (UsbException | UnsupportedEncodingException | RuntimeException e) {
+        logger.fine("[USBSID] Reading a string descriptor failed: " + e);
+      }
+      return "";
+    }
+
+    /* Close handle kept by usb4java-javax. Open board shares its handle with
+       claim and keeps it. */
+    private static void releaseHandleX(UsbDevice dev)
+    {
+      if (us_isOpen && dev == xdevice) return;
+      try {
+        usbxClose(dev);
+      } catch (ReflectiveOperationException | RuntimeException e) {
+        logger.fine("[USBSID] Closing a device handle failed: " + e);
+      }
+    }
+
+    /* Return port numbers from root hub to dev. javax.usb reports list slots,
+       physical numbers come from usb4java device id. */
+    private static List<Integer> portPathX(UsbDevice dev)
+      throws ReflectiveOperationException
+    {
+      final List<Integer> chain = new ArrayList<Integer>();
+      UsbDevice node = dev;
+      /* One step beyond depth limit reaches bus root hub */
+      for (int depth = 0; node != null && depth <= MAX_PORT_DEPTH; depth++) {
+        if (node.isUsbHub() && ((UsbHub) node).isRootUsbHub()) break;
+        chain.add(usbxIdValue(node, "getPortNumber"));
+        final UsbPort port = node.getParentUsbPort();
+        node = (port == null) ? null : port.getUsbHub();
+      }
+      return portPathFromChain(chain);
+    }
+
+    private static synchronized List<DeviceInfo> enumerateX()
+    {
+      final List<DeviceInfo> list = new ArrayList<DeviceInfo>();
+      try {
+        final List<UsbDevice> found = new ArrayList<UsbDevice>();
+        collectUSBSIDX(rootHubX(), found);
+        for (UsbDevice dev : found) {
+          int bus = 0;
+          List<Integer> path = Collections.<Integer>emptyList();
+          try {
+            final int number = usbxIdValue(dev, "getBusNumber");
+            path = portPathX(dev);
+            bus = number;
+          } catch (ReflectiveOperationException | RuntimeException e) {
+            logger.fine("[USBSID] Reading the USB location failed: " + e);
+          }
+          list.add(new DeviceInfo(readStringX(dev, true), readStringX(dev, false), bus, path, 0));
+          releaseHandleX(dev);
+        }
+      } catch (UsbException | RuntimeException e) {
+        logger.warning("[USBSID] Listing USB devices failed: " + e);
+      }
+      return list;
     }
 
     private static boolean asyncWriteX(byte[] buffer)
@@ -425,59 +581,135 @@ public class USBSIDDevice {
 
       ctx = new Context();
       result = LibUsb.init(ctx);
-      if (result != LibUsb.SUCCESS) throw new LibUsbException("[USBSID] Unable to initialize libusb.", result);
+      if (result != LibUsb.SUCCESS) {
+        ctx = null;
+        throw new LibUsbException("[USBSID] Unable to initialize libusb.", result);
+      }
 
       LibUsb.setOption(ctx, LIBUSB_OPTION_LOG_LEVEL, 0); /* 4 for max verbose logging */
       if (us_useUsbDk) LibUsb.setOption(ctx, LIBUSB_OPTION_USE_USBDK, 1);
 
-      result = findLUSBSID(VENDOR_ID, PRODUCT_ID);
-      if (ldevice == null) {
-        logger.warning("[USBSID] USBSID-Pico not found");
-        return;
-      }
-      if ((ldevice != null) && us_isAvailable) {
-        try {
-          devh = LibUsb.openDeviceWithVidPid(ctx, VENDOR_ID, PRODUCT_ID);
-        } catch (LibUsbException LUE) {
-          String error = "[USBSID] Opening device unsuccessful";
-          logger.severe(error);
-          throw(new LibUsbException(error, result));
+      boolean opened = false;
+      try {
+        final String serial = us_targetSerial;
+        final int index = us_targetIndex;
+        findLUSBSID(VENDOR_ID, PRODUCT_ID, serial, index);
+        if (ldevice == null) {
+          logNotFound(serial, index);
+          return;
         }
-        if (devh == null) {
-          String error = "[USBSID] Opening device unsuccessful, no device handle";
-          logger.severe(error);
-          throw(new LibUsbException(error, LibUsb.ERROR_NO_DEVICE));
+        if (devh == null) {  /* A serial target is open already */
+          final DeviceHandle handle = new DeviceHandle();
+          result = LibUsb.open(ldevice, handle);
+          if (result != LibUsb.SUCCESS) {
+            String error = "[USBSID] Opening device unsuccessful";
+            logger.severe(error);
+            throw(new LibUsbException(error, result));
+          }
+          devh = handle;
         }
-      } else {
-        device = null;
-        us_isAvailable = false;
-        return;
-      }
+        final DeviceDescriptor descriptor = new DeviceDescriptor();
+        final String openedSerial =
+          (LibUsb.getDeviceDescriptor(ldevice, descriptor) == LibUsb.SUCCESS)
+          ? readStringL(devh, descriptor.iSerialNumber()) : "";
 
-      detachKernelDriver();
-      configureDevice();
-      drainInL();  /* Drop replies left by an earlier process */
-      initOutBuffer();
-      us_isOpen = true;
-      device = ldevice;
+        detachKernelDriver();
+        configureDevice();
+        drainInL();  /* Drop replies left by an earlier process */
+        initOutBuffer();
+        us_openedSerial = openedSerial;
+        us_isOpen = true;
+        device = ldevice;
+        opened = true;
+      } finally {
+        if (!opened) releaseLIBUSB(true);
+      }
     }
 
     private static void closeLIBUSB()
       throws LibUsbException
     {
       us_isOpen = false;
-      deinitOutBuffer();
-      int result = LibUsb.releaseInterface(devh, claim_itfs[claim_itfs.length - 1]);
-      if (result != LibUsb.SUCCESS) throw new LibUsbException("[USBSID] Unable to release interface", result);
-      if (kernel_isDetached) {
-        releaseInterface();
+      if (devh == null) {
+        releaseLIBUSB(false);
+        return;
       }
-      LibUsb.exit(ctx);
+      try {
+        deinitOutBuffer();
+        int result = LibUsb.releaseInterface(devh, claim_itfs[claim_itfs.length - 1]);
+        if (result != LibUsb.SUCCESS) throw new LibUsbException("[USBSID] Unable to release interface", result);
+        if (kernel_isDetached) {
+          releaseInterface();
+        }
+      } finally {
+        releaseLIBUSB(!out_pending);  /* A pending transfer keeps the handle open */
+      }
     }
 
-    private static int findLUSBSID(short vendorId, short productId)
+    /* Free handle, device reference and context */
+    private static void releaseLIBUSB(boolean closeHandle)
+    {
+      if (closeHandle && devh != null) closeHandleL();
+      devh = null;
+      if (ldevice != null) {
+        if (device == ldevice) device = null;
+        LibUsb.unrefDevice(ldevice);
+        ldevice = null;
+      }
+      us_isAvailable = false;
+      if (ctx != null) {
+        LibUsb.exit(ctx);
+        ctx = null;
+      }
+    }
+
+    /* Close handle between request and reply pairs */
+    private static void closeHandleL()
+    {
+      try {
+        if (!us_requestLock.tryLock()
+            && !us_requestLock.tryLock((long)LOCK_SLACK_MS, TimeUnit.MILLISECONDS)) {
+          logger.warning("[USBSID] A request is pending, the device handle stays open");
+          return;
+        }
+      } catch (InterruptedException IE) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+      try {
+        LibUsb.close(devh);
+        devh = null;
+      } finally {
+        us_requestLock.unlock();
+      }
+    }
+
+    /* Board found in libusb device list */
+    private static final class Candidate
+    {
+      final Device dev;
+      final byte iSerial;
+      final int bus;
+      final List<Integer> path;
+
+      Candidate(Device dev, DeviceDescriptor descriptor)
+      {
+        this.dev = dev;
+        this.iSerial = descriptor.iSerialNumber();
+        this.bus = LibUsb.getBusNumber(dev);
+        this.path = portPathL(dev);
+      }
+    }
+
+    /* Set ldevice to referenced target board, null when absent. Serial match
+       leaves devh open. */
+    private static void findLUSBSID(short vendorId, short productId, String serial, int index)
       throws LibUsbException
     {
+      ldevice = null;
+      devh = null;
+      us_isAvailable = false;
+
       /* Read the USB device list */
       devicelist = new DeviceList();
       int result = LibUsb.getDeviceList(ctx, devicelist);
@@ -485,17 +717,23 @@ public class USBSIDDevice {
 
       try
       {
-        // Iterate over all devices and scan for the right one
+        // Iterate over all devices and collect the matching ones
+        final List<Candidate> found = new ArrayList<Candidate>();
         for (Device dev: devicelist)
         {
           DeviceDescriptor descriptor = new DeviceDescriptor();
-          result = LibUsb.getDeviceDescriptor(dev, descriptor);
-          if (result != LibUsb.SUCCESS) throw new LibUsbException("[USBSID] Unable to read device descriptor", result);
+          if (LibUsb.getDeviceDescriptor(dev, descriptor) != LibUsb.SUCCESS) continue;
           if (descriptor.idVendor() == vendorId && descriptor.idProduct() == productId) {
-            ldevice = dev;
-            us_isAvailable = true;
-            return 0;
+            found.add(new Candidate(dev, descriptor));
           }
+        }
+        final Candidate target = selectDevice(found,
+          (a, b) -> compareLocation(a.bus, a.path, b.bus, b.path),
+          candidate -> probeSerialL(candidate, serial),
+          serial, index);
+        if (target != null) {
+          ldevice = LibUsb.refDevice(target.dev);  /* Outlives the device list */
+          us_isAvailable = true;
         }
       }
       finally
@@ -503,7 +741,85 @@ public class USBSIDDevice {
         /* Ensure the allocated device list is freed */
         LibUsb.freeDeviceList(devicelist, true);
       }
-      return -1;
+    }
+
+    /* Read serial through open handle, kept in devh on match */
+    private static String probeSerialL(Candidate candidate, String wanted)
+    {
+      final DeviceHandle probe = new DeviceHandle();
+      if (LibUsb.open(candidate.dev, probe) != LibUsb.SUCCESS) return "";
+      boolean keep = false;
+      try {
+        final String serial = readStringL(probe, candidate.iSerial);
+        keep = serialMatches(wanted, serial);
+        if (keep) devh = probe;
+        return serial;
+      } finally {
+        if (!keep) LibUsb.close(probe);
+      }
+    }
+
+    /* Read string descriptor as ASCII, empty when absent or unreadable */
+    private static String readStringL(DeviceHandle handle, byte index)
+    {
+      if (index == 0) return "";
+      final StringBuffer text = new StringBuffer(256);
+      final int length = LibUsb.getStringDescriptorAscii(handle, index, text);
+      return (length > 0) ? cleanString(text.toString()) : "";
+    }
+
+    /* Return port numbers from root hub to device, empty on failure */
+    private static List<Integer> portPathL(Device dev)
+    {
+      final ByteBuffer ports = ByteBuffer.allocateDirect(MAX_PORT_DEPTH);
+      final int count = LibUsb.getPortNumbers(dev, ports);
+      final List<Integer> path = new ArrayList<Integer>();
+      for (int i = 0; i < count; i++) path.add(ports.get(i) & 0xFF);
+      return path;
+    }
+
+    /* List boards in own context, open device state untouched */
+    private static List<DeviceInfo> enumerateL()
+    {
+      final List<DeviceInfo> list = new ArrayList<DeviceInfo>();
+      try {
+        final Context context = new Context();
+        final int init = LibUsb.init(context);
+        if (init != LibUsb.SUCCESS) throw new LibUsbException("[USBSID] Unable to initialize libusb.", init);
+        try {
+          LibUsb.setOption(context, LIBUSB_OPTION_LOG_LEVEL, 0);
+          if (us_useUsbDk) LibUsb.setOption(context, LIBUSB_OPTION_USE_USBDK, 1);
+          final DeviceList devices = new DeviceList();
+          final int count = LibUsb.getDeviceList(context, devices);
+          if (count < 0) throw new LibUsbException("[USBSID] Unable to get device list", count);
+          try {
+            for (Device dev : devices) {
+              final DeviceDescriptor descriptor = new DeviceDescriptor();
+              if (LibUsb.getDeviceDescriptor(dev, descriptor) != LibUsb.SUCCESS) continue;
+              if (descriptor.idVendor() != VENDOR_ID || descriptor.idProduct() != PRODUCT_ID) continue;
+              String serial = "";
+              String product = "";
+              final DeviceHandle handle = new DeviceHandle();
+              if (LibUsb.open(dev, handle) == LibUsb.SUCCESS) {
+                try {
+                  serial = readStringL(handle, descriptor.iSerialNumber());
+                  product = readStringL(handle, descriptor.iProduct());
+                } finally {
+                  LibUsb.close(handle);
+                }
+              }
+              list.add(new DeviceInfo(serial, product, LibUsb.getBusNumber(dev), portPathL(dev), 0));
+            }
+          } finally {
+            LibUsb.freeDeviceList(devices, true);
+          }
+        } finally {
+          LibUsb.exit(context);
+        }
+      } catch (RuntimeException e) {  /* Includes LibUsbException */
+        logger.warning("[USBSID] Listing USB devices failed: " + e);
+      }
+      return list;
     }
 
     private static void configureDevice()
@@ -640,6 +956,7 @@ public class USBSIDDevice {
     private static void syncWriteL(byte[] buffer)
       throws LibUsbException
     {
+      if (devh == null) throw new LibUsbException("[USBSID] Device is not open", LibUsb.ERROR_NO_DEVICE);
       try {
         ByteBuffer b = ByteBuffer.allocateDirect(buffer.length);
         b.put(buffer);
@@ -673,6 +990,7 @@ public class USBSIDDevice {
     private static byte[] syncReadL(byte[] buffer, int len, int timeout_ms)
       throws LibUsbException
     {
+      if (devh == null) throw new LibUsbException("[USBSID] Device is not open", LibUsb.ERROR_NO_DEVICE);
       try {
         ByteBuffer b_out = ByteBuffer.allocateDirect(buffer.length);
         b_out.put(buffer);
@@ -788,7 +1106,185 @@ public class USBSIDDevice {
     }
   }
 
+  /* Board selection helpers, no USB access */
+
+  /* Read usb4java-javax device id value: getBusNumber or getPortNumber */
+  static int usbxIdValue(Object dev, String getter)
+    throws ReflectiveOperationException
+  {
+    final java.lang.reflect.Method getId = dev.getClass().getMethod("getId");
+    getId.setAccessible(true);
+    final Object id = getId.invoke(dev);
+    final java.lang.reflect.Method value = id.getClass().getMethod(getter);
+    value.setAccessible(true);
+    return ((Number) value.invoke(id)).intValue();
+  }
+
+  /* Close usb4java-javax device, no-op without open handle */
+  static void usbxClose(Object dev)
+    throws ReflectiveOperationException
+  {
+    final java.lang.reflect.Method close = dev.getClass().getMethod("close");
+    close.setAccessible(true);
+    close.invoke(dev);
+  }
+
+  /* Convert board to root port numbers into root first path, port 0 marks
+     bus root hub */
+  static List<Integer> portPathFromChain(List<Integer> chain)
+  {
+    final List<Integer> path = new ArrayList<Integer>();
+    for (int i = chain.size() - 1; i >= 0; i--) {
+      final int port = chain.get(i) & 0xFF;
+      if (port != 0) path.add(port);
+    }
+    return path;
+  }
+
+  /* Order by bus, then port path, shorter prefix first */
+  static int compareLocation(int busA, List<Integer> pathA, int busB, List<Integer> pathB)
+  {
+    if (busA != busB) return Integer.compare(busA, busB);
+    final int common = Math.min(pathA.size(), pathB.size());
+    for (int i = 0; i < common; i++) {
+      final int order = Integer.compare(pathA.get(i), pathB.get(i));
+      if (order != 0) return order;
+    }
+    return Integer.compare(pathA.size(), pathB.size());
+  }
+
+  /* Sort by location and number entries */
+  static List<DeviceInfo> sortDevices(List<DeviceInfo> found)
+  {
+    final List<DeviceInfo> sorted = new ArrayList<DeviceInfo>(found);
+    sorted.sort((a, b) -> compareLocation(a.bus, a.portPath, b.bus, b.portPath));
+    for (int i = 0; i < sorted.size(); i++) {
+      final DeviceInfo d = sorted.get(i);
+      sorted.set(i, new DeviceInfo(d.serial, d.product, d.bus, d.portPath, i));
+    }
+    return Collections.unmodifiableList(sorted);
+  }
+
+  /* Match case insensitive, empty or missing serial never matches */
+  static boolean serialMatches(String wanted, String serial)
+  {
+    return wanted != null && !wanted.isEmpty() && wanted.equalsIgnoreCase(serial);
+  }
+
+  /**
+   * Pick board to open.
+   *
+   * @param found matching devices in device list order
+   * @param order location order, used for index target
+   * @param serialOf serial reader, called per device until serial match
+   * @param serial wanted serial, empty for none
+   * @param index wanted index, negative for none, ignored with serial
+   * @return target, null when absent
+   */
+  static <T> T selectDevice(List<T> found, Comparator<? super T> order,
+    Function<? super T, String> serialOf, String serial, int index)
+  {
+    if (serial != null && !serial.isEmpty()) {
+      for (T dev : found) {
+        if (serialMatches(serial, serialOf.apply(dev))) return dev;
+      }
+      return null;
+    }
+    if (index >= 0) {
+      if (index >= found.size()) return null;
+      final List<T> sorted = new ArrayList<T>(found);
+      sorted.sort(order);
+      return sorted.get(index);
+    }
+    return found.isEmpty() ? null : found.get(0);
+  }
+
+  /* Check target support of javax.usb path: serial or none */
+  static boolean usbxTargetSupported(String serial, int index)
+  {
+    return (serial != null && !serial.isEmpty()) || index < 0;
+  }
+
+  /* Predict backend of following open, driver flags unchanged */
+  static boolean usbxSelected(boolean overridden, boolean usbx, boolean windows)
+  {
+    return overridden ? usbx : !windows;
+  }
+
+  /* Cut descriptor string at first NUL */
+  static String cleanString(String text)
+  {
+    if (text == null) return "";
+    final int end = text.indexOf(0);
+    return (end < 0) ? text : text.substring(0, end);
+  }
+
+  private static void logNotFound(String serial, int index)
+  {
+    if (!serial.isEmpty()) {
+      logger.warning("[USBSID] No USBSID-Pico with serial " + serial + " found");
+    } else if (index >= 0) {
+      logger.warning("[USBSID] No USBSID-Pico with index " + index + " found");
+    } else {
+      logger.warning("[USBSID] USBSID-Pico not found");
+    }
+  }
+
   /* Public woohah */
+
+  /**
+   * List attached boards, sorted by bus and port path. Uses backend set with
+   * setdriver_USBSID(), platform default otherwise. Open board and driver
+   * settings stay untouched.
+   *
+   * <p>Opens and closes each board to read serial and product strings, claims no
+   * interface. Boards in use by other programs may be affected. Unreadable
+   * strings are listed empty.
+   *
+   * <p>Call setdriver_USBSID() first if following open uses non-default driver
+   * (Windows default: UsbDk).
+   *
+   * @return unmodifiable list, empty without board or on failure
+   */
+  public static List<DeviceInfo> enumerate_USBSID()
+  {
+    return sortDevices(usbxSelected(us_overrideDriver, us_isUSBX, isWinblows())
+      ? USBX.enumerateX() : USBL.enumerateL());
+  }
+
+  /**
+   * Select board to open by serial number, case insensitive. Applies to every
+   * following open until changed, wins over target index. Open fails without
+   * matching board.
+   *
+   * @param serial serial number, empty or null for no serial target
+   */
+  public static void settargetserial_USBSID(String serial)
+  {
+    us_targetSerial = (serial == null) ? "" : serial;
+  }
+
+  /**
+   * Select board to open by DeviceInfo index. Applies to every following open
+   * until changed, ignored while target serial is set. Open fails on index out
+   * of range. Index counts boards attached at open time.
+   *
+   * <p>libusb drivers only: usbx fails to open with index target and no serial.
+   *
+   * @param index 0 or higher, negative for no index target
+   */
+  public static void settargetindex_USBSID(int index)
+  {
+    us_targetIndex = (index < 0) ? -1 : index;
+  }
+
+  /**
+   * @return serial number of open board, empty when closed or unreadable
+   */
+  public static String getserial_USBSID()
+  {
+    return us_isOpen ? us_openedSerial : "";
+  }
 
   public static void setdriver_USBSID(String driver)
   {
@@ -822,6 +1318,7 @@ public class USBSIDDevice {
   {
     if (!us_overrideDriver) setDriverType();
     resetLinkState();
+    us_openedSerial = "";
     if (us_isUSBX) {
       try {
         USBX.openUSBX();
@@ -857,6 +1354,7 @@ public class USBSIDDevice {
         LUE.printStackTrace();
       }
     }
+    us_openedSerial = "";
   }
 
   /**
