@@ -107,6 +107,7 @@
           <includes>
             <include>ConnectTest.java</include>
             <include>DriverLogicTest.java</include>
+            <include>DeviceSelectTest.java</include>
           </includes>
         </configuration>
       </plugin>
