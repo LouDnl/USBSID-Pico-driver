@@ -1,7 +1,7 @@
 name: C/C++ driver release
 
 # Tag v<version> (e.g. v1.0.0) releases the C/C++ driver: source archives
-# of src/ and libusbsiddrv-vice/ (src sources plus the VICE build files),
+# of src/ and libusbsiddrv-vice/ (src sources plus VICE build files),
 # published only after every platform build in build-native.yml passes.
 # The Java driver has its own tags and workflow, see release-java.yml.
 

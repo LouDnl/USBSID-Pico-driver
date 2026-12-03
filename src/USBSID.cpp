@@ -223,7 +223,7 @@ void USBSID_Class::USBSID_UnMute(void)
 }
 
 void USBSID_Class::USBSID_SetMuted(bool muted)
-{ /* Argument 1 in the MUTE/UNMUTE command sets the firmware's muted state, which
+{ /* Argument 1 in a MUTE/UNMUTE command sets the firmware's muted state, which
    * masks all following volume register writes until unmuted
    * USBSID_Mute() sends 0 and zeroes the volume once, a following volume write is audible again */
   if (!us_PortIsOpen) return;
@@ -261,13 +261,13 @@ void USBSID_Class::USBSID_ClearBus(void)
 }
 
 void USBSID_Class::USBSID_SetClockRate(long clockrate_cycles, bool suspend_sids)
-{ /* Only sends the command if the requested rate differs from the known board rate */
+{ /* Only sends a command if clockrate_cycles differs from the known board rate */
   USBSID_SetClockRate(clockrate_cycles, suspend_sids, false);
   return;
 }
 
 void USBSID_Class::USBSID_SetClockRate(long clockrate_cycles, bool suspend_sids, bool force)
-{ /* force sends the command, also when the board rate is known
+{ /* force sends this command, also when the board rate is known
    * Used when switching rates during use (e.g. a tracker changing PAL/NTSC per tune) */
   if (!us_PortIsOpen) return;
   for (uint8_t i = 0; i < (sizeof(clockSpeed) / sizeof(clockSpeed[0])); i++) {
@@ -454,7 +454,7 @@ int USBSID_Class::USBSID_GetSocketSIDType2(int socket, uint8_t socket_config[])
  * @brief Read the READ_CONFIG reply and check its markers, returns 64 or -1
  *
  * Markers: [0]=READ_CONFIG [1]=0x7F [62]=0x8F [63]=0xFF
- * A mismatch means a misaligned pipe, the rest of the reply is drained
+ * A mismatch means a misaligned pipe, remaining reply bytes are drained
  *
  * @param cfg Destination, CONFIG_BUFFER_SIZE bytes
  */
@@ -476,7 +476,7 @@ int USBSID_Class::USBSID_QueryConfig(unsigned char *cfg)
  * @brief Read the raw READ_CONFIG reply into config, returns 64 or -1
  *
  * Markers [0]=0x30 [1]=0x7F [62]=0x8F [63]=0xFF are checked
- * The caller indexes the bytes with the CFG_IDX_* constants
+ * Callers index these bytes with the CFG_IDX_* constants
  *
  * @param config Destination, 64 bytes
  */
@@ -669,12 +669,12 @@ int USBSID_Class::USBSID_GetAudioLock(void)
 /**
  * @brief Set mono or stereo with SET_AUDIO, returns the state read back with GET_AUDIO or -1
  *
- * The board ignores the request while the audio switch is locked,
- * compare the returned state with the requested one
+ * While its audio switch is locked, a board ignores this request:
+ * compare returned and requested state
  * Returns -1 without USB traffic on PCB below v1.3
  *
  * @param state 1 stereo, 0 mono
- * @param save true saves the config to flash on the board
+ * @param save true saves config to the board's flash
  */
 int USBSID_Class::USBSID_SetStereoSave(int state, bool save)
 {
@@ -688,7 +688,7 @@ int USBSID_Class::USBSID_SetStereoSave(int state, bool save)
  * @brief Lock or unlock the audio switch with LOCK_AUDIO, returns bytes sent or -1
  *
  * @param lock true locks the audio switch in its current state
- * @param save true saves the config to flash on the board
+ * @param save true saves config to the board's flash
  */
 int USBSID_Class::USBSID_LockAudio(bool lock, bool save)
 {
@@ -1027,7 +1027,7 @@ int USBSID_Class::USBSID_GetFirmwareVersionInt(void)
   if (got < 1) return -1;
   /* Reply byte 0 == 0x80 with byte 1 != 0 (or more than one byte) is the old string reply
    * (byte 1 = string length) and means firmware older than US_FW_VERSION_BATCH_READ
-   * The string "0.7.1" is parsed to 71 like the firmware CMake does (dots dropped,
+   * String "0.7.1" is parsed to 71, as the firmware CMake does (dots dropped,
    * leading zeros stripped), 0 when it holds no digits */
   if (got > 1 || (reply[0] == USBSID_VERSION && reply[1] != 0)) {  /* reply[] is zeroed, got == 1 reads reply[1] == 0 */
     int v = 0;
@@ -1090,7 +1090,7 @@ int USBSID_Class::USBSID_UploadTune(const uint8_t *data, size_t len, uint8_t fil
 }
 
 /**
- * @brief Set the max play time of the uploaded tune, returns bytes sent or -1 on failure
+ * @brief Set max play time of the uploaded tune, returns bytes sent or -1 on failure
  *
  * @param ms play time in milliseconds
  */
@@ -1144,7 +1144,7 @@ int USBSID_Class::USBSID_PlayerFfwd(bool on)
 }
 
 /**
- * @brief Read the play time of the current onboard tune, returns milliseconds or -1 on failure
+ * @brief Read play time of the current onboard tune, returns milliseconds or -1 on failure
  */
 long USBSID_Class::USBSID_PlayerTime(void)
 {
@@ -1413,7 +1413,7 @@ unsigned char USBSID_Class::USBSID_Read(unsigned char *writebuff, uint16_t cycle
 #ifdef USBSID_SID_STREAM
 
 /**
- * @brief Start the SID memory stream on the stream interface, returns 0 or -1 on failure
+ * @brief Start SID memory streaming on the stream interface, returns 0 or -1 on failure
  *
  * Claims STREAM_ITF_NUM, submits STREAM_TRANSFERS persistent IN transfers, starts
  * the stream event thread and sends STREAM_REQUEST_START. A running stream is
@@ -1509,7 +1509,7 @@ int USBSID_Class::USBSID_StreamStart(int rate_hz, uint8_t sid_mask)
 }
 
 /**
- * @brief Stop the stream, cancel its transfers, release the interface, returns 0
+ * @brief Stop the stream, cancel its transfers, release its interface, returns 0
  *
  * Safe to call when no stream runs
  */
@@ -1580,7 +1580,7 @@ bool USBSID_Class::USBSID_StreamRunning(void)
 }
 
 /**
- * @brief Read the firmware stream state (STREAM_REQUEST_INFO), returns 0 or -1 on failure or firmware lacking the stream
+ * @brief Read firmware stream state (STREAM_REQUEST_INFO), returns 0 or -1 on failure or if firmware lacks the stream
  *
  * [0] format version, [1] frame size, [2-3] max rate LE, [4] SID count,
  * [5] bit 0 running, [6-7] rate LE, [8] active SID mask, [9] reserved,
@@ -1605,7 +1605,7 @@ int USBSID_Class::USBSID_StreamQuery(uint8_t info[STREAM_INFO_LEN])
 /**
  * @brief Last streamed value of a register, no USB traffic, returns 0-255, -1 when no frame of that SID arrived yet
  *
- * $00-$18 hold the last written value (clone chips also the last read value)
+ * $00-$18 hold the last written value (clone chips: also last read value)
  * $19-$1C hold the last read value, age is in USBSID_GetStreamState()
  *
  * @param reg register, bits 5-6 select the SID as for USBSID_Write()
@@ -1666,7 +1666,7 @@ void USBSID_Class::USBSID_SetStreamCallback(USBSID_StreamCallback cb, void *user
 }
 
 /**
- * @brief Store one received frame in the cache, call the frame callback
+ * @brief Store one received frame in its cache, call the frame callback
  *
  * @param f frame
  * @param len received length
@@ -1692,7 +1692,7 @@ void USBSID_Class::USBSID_StreamFrame(const uint8_t *f, int len)
 /**
  * @brief Stream event thread, handles libusb events while the stream runs
  *
- * Completes the async transfers of the driver while it runs
+ * Completes the driver's async transfers while it runs
  */
 void* USBSID_Class::USBSID_StreamThread(void)
 {
@@ -1734,7 +1734,7 @@ void* USBSID_Class::USBSID_Thread(void)
       }
     }
     /* RingPut runs inside us_mutex and signals us_cond before unlocking
-     * This wakes the thread when new data is put into the ring
+     * This wakes the thread when new data is put into its ring
      * The timeout is a safety net for a missed wakeup
      * USBSID_SendThreadBuffer() releases us_mutex during USB I/O */
     if (run_thread == 1
@@ -1795,7 +1795,7 @@ void USBSID_Class::USBSID_StopThread(void)
     pthread_join(us_ptid, NULL);  /* joinable, the thread does not detach itself */
     USBDBG(stdout, "[USBSID] Thread joined\n");
     threaded = withcycles = false;
-    USBSID_DeInitRingBuffer(); /* after the join, the thread reads the ring until it exits */
+    USBSID_DeInitRingBuffer(); /* after a join, as a running thread reads the ring until it exits */
     while (us_thread > 0) {};
   }
   return;
@@ -1932,7 +1932,7 @@ void USBSID_Class::USBSID_RestartRingBuffer(void)
 }
 
 int USBSID_Class::USBSID_RingFree(void)
-{ /* The ringbuffer has no overflow protection, writing faster than the thread
+{ /* This ringbuffer has no overflow protection, writing faster than the thread
    * sends overwrites unsent data, use this for backpressure
    * Read without the lock, an estimate only. One slot stays unused */
   if (us_ringbuffer.is_allocated != 1) return 0;
@@ -1942,7 +1942,7 @@ int USBSID_Class::USBSID_RingFree(void)
 }
 
 int USBSID_Class::USBSID_RingDiff()
-{ /* Bytes waiting in the ring, counted across the wrap-around */
+{ /* Bytes waiting in the ring, counted across wrap-around */
   return (us_ringbuffer.ring_write - us_ringbuffer.ring_read + ring_size) % ring_size;
 }
 
@@ -1989,7 +1989,7 @@ void USBSID_Class::USBSID_FlushBuffer(void)
 
   /* A flush is a deadline, all that waits in the ring goes in this packet
    * Runs on the driver thread, USBSID_Flush() only raises flush_buffer
-   * More waiting than one packet holds keeps flush_buffer raised and the
+   * More waiting than one packet holds keeps flush_buffer raised and a
    * following thread loop sends the rest */
   const int rec = (withcycles == 1) ? 4 : 2;
   const int cap = (withcycles == 1) ? 61 : 63;
@@ -2082,7 +2082,7 @@ void USBSID_Class::USBSID_RingPopCycled(void)
   thread_buffer[buffer_pos++] = USBSID_RingGet();  /* n cycles low */
 
   if (flush_buffer == 1) {
-    /* Fill the packet from the ring before sending */
+    /* Fill a packet from the ring before sending */
     USBSID_FlushBuffer();
   } else if (buffer_pos == 61  /* >= 61 || >= 4 */
       || buffer_pos == len_out_buffer) {
@@ -2104,7 +2104,7 @@ void USBSID_Class::USBSID_RingPop(void)
   thread_buffer[buffer_pos++] = USBSID_RingGet();  /* register */
   thread_buffer[buffer_pos++] = USBSID_RingGet();  /* value */
   if (flush_buffer == 1) {
-    /* Fill the packet from the ring before sending */
+    /* Fill a packet from the ring before sending */
     USBSID_FlushBuffer();
   } else if (buffer_pos == 63  /* >= 61 || >= 4 */
     || buffer_pos == len_out_buffer) {
@@ -2300,7 +2300,7 @@ uint_fast64_t USBSID_Class::USBSID_WaitForCycle(uint_fast16_t cycles)
 int USBSID_Class::LIBUSB_OpenDevice(void)
 {
   USBDBG(stdout, "[USBSID] Open device\n");
-  /* Count the devices in the device list */
+  /* Count devices in the device list */
   struct libusb_device **devs;
   ssize_t cnt = libusb_get_device_list(ctx, &devs);
   if (cnt < 0) {
@@ -2321,7 +2321,7 @@ int USBSID_Class::LIBUSB_OpenDevice(void)
   };
   std::vector<Candidate> candidates;
 
-  /* Find the target wanted by serial and assign the index requested */
+  /* Find a target wanted by serial and assign the requested index */
   for (ssize_t i = 0; i < cnt; i++) {
     struct libusb_device_descriptor desc;
     if (libusb_get_device_descriptor(devs[i], &desc) < 0) continue;
@@ -2344,9 +2344,9 @@ int USBSID_Class::LIBUSB_OpenDevice(void)
           devh = probe;
           opened_serial = serial;
           target = devs[i];
-          break; /* Break out of the loop if this is the one wanted */
+          break; /* Leave this loop if this is the wanted device */
         }
-        /* Close the device if not the one wanted */
+        /* Close this device if it is not the wanted one */
         libusb_close(probe);
       }
     } else { /* If no serial given collect for index selection */
@@ -2476,12 +2476,12 @@ int USBSID_Class::LIBUSB_DetachKernelDriver(void)
 {
   USBDBG(stdout, "[USBSID] Detach kernel driver\n");
   /* USBSID-Pico acts as a CDC-ACM device and on Linux it's
-   * highly probable that the OS already attached the cdc-acm
-   * driver the moment it got plugged in.
-   * On device close the drivers need to be detached from all
-   * the USB interfaces to return to previous functionalities.
-   * The CDC-ACM Class defines two interfaces:
-   * the Control interface and the Data interface.
+   * highly probable that the OS already attached a cdc-acm
+   * driver as soon as it got plugged in.
+   * On device close these drivers need to be detached from all
+   * USB interfaces to return to previous functionalities.
+   * A CDC-ACM Class defines two interfaces:
+   * a Control interface and a Data interface.
    */
     int start_if, end_if;
     /* macOS needs Vendor interface 4, others can stay with 0, 1 */
@@ -2552,13 +2552,13 @@ int USBSID_Class::LIBUSB_ConfigureDevice(void)
  *
  * The request is rounded up to a multiple of LEN_IN_BUFFER plus
  * LEN_IN_XFER - LEN_IN_BUFFER bytes of room, on CDC (Linux, Windows)
- * both are 1 and the request stays len
+ * both are 1 and a request stays len
  *
  * Vendor interface on macOS (LEN_IN_BUFFER 64, LEN_IN_XFER 128):
- * the request must be at least the 64 byte max packet size, a shorter
+ * a request must be at least 64 bytes (max packet size), a shorter
  * request ends in LIBUSB_ERROR_OVERFLOW and halts the endpoint, all reads
- * fail with LIBUSB_ERROR_PIPE until the halt is cleared
- * An exact 64 byte reply is followed by a zero length packet, the extra
+ * fail with LIBUSB_ERROR_PIPE until this halt is cleared
+ * An exact 64 byte reply is followed by a zero length packet, extra
  * room lets that packet end this transfer, else the following read gets it
  * and all later replies arrive one read late
  *
@@ -2593,7 +2593,7 @@ int USBSID_Class::LIBUSB_ReadIn(unsigned char *buff, size_t len, int *actual_len
 /**
  * @brief Bulk IN read of one reply with a bounded timeout, returns bytes copied or -1
  *
- * Sizes the request like LIBUSB_ReadIn(), a want of 64 bytes or more gets
+ * Sizes its request like LIBUSB_ReadIn(), a want of 64 bytes or more gets
  * room for one more 64 byte packet on every interface: the zero length
  * packet after an exact multiple of 64 bytes ends this transfer
  * (CDC: 128 byte request for a 64 byte reply)
@@ -2643,7 +2643,7 @@ int USBSID_Class::LIBUSB_ReadReply(unsigned char *buff, size_t want, int timeout
  * Runs synchronously on open and reconnect, before the async transfers and
  * any command, and after a failed reply read, short timeout (LIBUSB_TIMEOUT
  * is 0 (infinite) on CDC)
- * Drains EP_IN_ADDR, the CDC IN endpoint or the vendor IN endpoint on macOS
+ * Drains EP_IN_ADDR, the CDC IN endpoint (vendor IN endpoint on macOS)
  */
 void USBSID_Class::LIBUSB_DrainIn(void)
 {
@@ -2790,7 +2790,7 @@ void USBSID_Class::LIBUSB_StopTransfers(void)
 {
   USBDBG(stdout, "[USBSID] Stopping transfers\n");
 
-  /* Keep the pending flags, only the callbacks clear them
+  /* Keep pending flags, only the callbacks clear them
    * A transfer libusb cancels (timeout) returns NOT_FOUND with its callback still due */
   if (transfer_out) {
     rc = libusb_cancel_transfer(transfer_out);
@@ -2900,7 +2900,7 @@ int USBSID_Class::LIBUSB_Setup(bool start_threaded, bool with_cycles)
     goto out;
   }
 
-  if (rc > 0 && rc == 7) {  /* 7 for the return size of the encoding */
+  if (rc > 0 && rc == 7) {  /* 7 for return size of the encoding */
     rc = 0;
   }
 
@@ -2913,7 +2913,7 @@ out:
 int USBSID_Class::LIBUSB_Exit(void)
 {
   /* Runs when devh is set, rc is not checked, a failed LIBUSB_Setup() or a transfer
-   * error leaves rc < 0 with the device open and its interface claimed, on MacOS
+   * error leaves rc < 0 with its device open and interface claimed, on MacOS
    * that locks the device for retries and for all other processes */
   if (devh) {
 #ifdef USBSID_SID_STREAM

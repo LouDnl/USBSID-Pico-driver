@@ -2,14 +2,14 @@
  * SID stream consumer check (USBSID_StreamStart / USBSID_ReadCached),
  * built by test/bench/build.sh. Needs one USBSID-Pico board with the SID stream
  * (US_FEATURE_SIDSTREAM) firmware. Not part of CI. Nothing else may use the board while it runs:
- * the SIDs are reset, voice 1 and 3 of every SID are reprogrammed.
+ * all SIDs are reset, voice 1 and 3 of every SID are reprogrammed.
  *
- * Opens the board through the driver (threaded + cycled like VICE, or
- * unthreaded with -u), starts the stream, then for N seconds writes a
+ * Opens the board through this driver (threaded + cycled like VICE, or
+ * unthreaded with -u), starts streaming, then for N seconds writes a
  * counter to voice 1 frequency low ($00) of every SID, one write per SID
  * every -c cycles, with voice 3 running a sawtooth. Checks:
  *   - frames per second per SID match the rate, tick gaps, errors
- *   - after the writes stop: ReadCached($00) of every SID equals the last
+ *   - after writes stop: ReadCached($00) of every SID equals the last
  *     value written
  *   - during the run: cached $00 never goes back (counter mod 256 aside)
  *

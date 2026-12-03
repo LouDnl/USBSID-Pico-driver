@@ -1,9 +1,9 @@
 name: Java driver release
 
 # Tag java-v<version> (e.g. java-v1.2) releases the Java driver JAR and POM,
-# versioned apart from the C/C++ driver. <version> must equal the <version>
+# versioned apart from C/C++ driver. <version> must equal the <version>
 # in java/usbsid-usb-driver-library-java/pom.xml, test/ci/package.sh fails
-# the release otherwise.
+# a release otherwise.
 
 on:
   push:
@@ -44,7 +44,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#java-v}" >> "$GITHUB_OUTPUT"
 
-      # Replaces the JAR tracked in git with the one just built
+      # Replaces the JAR tracked in git with a freshly built one
       - name: Download JAR and POM
         uses: actions/download-artifact@v7
         with:

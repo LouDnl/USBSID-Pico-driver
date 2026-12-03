@@ -54,7 +54,7 @@ extern "C" {
   } USBSIDboardinfo;
 
   /* Logical SID to board mapping
-   * local_slot is the SID number on the board, 0 based, as assigned by its
+   * local_slot is the SID number on its board, 0 based, as assigned by its
    * config. local_slot * 0x20 is the register block of that SID
    * sid_type: 0 unknown, 1 N/A, 2 MOS8580, 3 MOS6581, 4 FMopl */
   typedef struct {
@@ -117,7 +117,7 @@ extern "C" {
   void setstereoall_USBSIDMgr(USBSIDmgr, int state);
 
   /**
-   * @brief Re-read numsids, fmoplsid, pcbversion and socket config of one board, then rebuild the logical map
+   * @brief Re-read numsids, fmoplsid, pcbversion and socket config of one board, then rebuild its logical map
    * Logical SID numbering may change: stop playback and flush before this call
    * Returns false for an invalid board or a failed read, the map is unchanged then
    *

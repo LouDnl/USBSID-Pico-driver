@@ -2,23 +2,23 @@
  * SIDKick-pico SYS 54301 loader replay, built by test/bench/build.sh.
  * Needs one USBSID-Pico board with a SIDKick-pico as SID1. Not part of CI.
  *
- * Runs the code a C64 fetches from SID space after SYS 54301 with a minimal
+ * Runs code that a C64 fetches from SID space after SYS 54301 with a minimal
  * 6502 subset, issuing the same SID bus reads (dummy reads included) a real
- * 6502 makes. Captures the RAM writes and times the whole load. Resets the
- * SIDs before the run (a previous run may have left the SIDKick-pico in
+ * 6502 makes. Captures RAM writes and times the whole load. Resets
+ * SIDs before a run (a previous run may have left the SIDKick-pico in
  * transfer mode) and afterwards to leave transfer mode. Prints progress once
- * per second; Ctrl-C stops the run, prints the summary and resets the SIDs.
+ * per second; Ctrl-C stops a run, prints the summary and resets all SIDs.
  * A full async load takes about 90 s, sync about 60 s.
  *
  * Usage: skpico_loader [sync|async|batch] [-o outfile]
  *
  *   sync   reads via USBSID_SingleRead (libusb_bulk_transfer)
  *   async  reads via USBSID_Read (default, the path VICE uses)
- *   batch  traces the SID addresses of one loop iteration with single
+ *   batch  traces SID addresses of one loop iteration with single
  *          reads, then reads every following iteration with one
  *          USBSID_ReadMulti call (firmware 0.8.1 or newer). Each batch is
- *          checked against the trace, a mismatch aborts the run.
- *   -o     write the captured RAM range as a PRG (load address + data)
+ *          checked against the trace, a mismatch aborts this run.
+ *   -o     write captured RAM range as a PRG (load address + data)
  */
 
 #include <chrono>
@@ -37,7 +37,7 @@ using bench_clock = std::chrono::steady_clock;
 
 /* Upper bound on SID reads, stops a runaway loop */
 static const long MAX_READS = 2000000;
-/* Settle time after the SID reset before the first read */
+/* Settle time after a SID reset before the first read */
 static const int RESET_SETTLE_MS = 500;
 
 /* Set by SIGINT, ends the run loop */
@@ -91,7 +91,7 @@ struct run_t {
  * @brief: Check whether an address is in SID I/O space ($D400-$D7FF).
  *
  * @param addr: CPU address
- * @return: true when the address maps to the SID
+ * @return: true when an address maps to the SID
  */
 static bool in_sid(uint16_t addr)
 {
@@ -99,7 +99,7 @@ static bool in_sid(uint16_t addr)
 }
 
 /**
- * @brief: Perform one CPU read, SID space goes to the board, RAM to the local image.
+ * @brief: Perform one CPU read, SID space goes to the board, RAM to a local image.
  *
  * @param r: run state
  * @param addr: CPU address
@@ -132,8 +132,8 @@ static uint8_t cpu_read(run_t &r, uint16_t addr)
 /**
  * @brief: Batch mode bookkeeping at the start of each instruction.
  *
- * Single read phase: a PC executed before closes the trace, the reads since
- * its first visit form one iteration. Batch phase: at the loop start, read
+ * Single read phase: a PC executed before closes the trace, reads since
+ * its first visit form one iteration. Batch phase: at loop start, read
  * the whole next iteration with one USBSID_ReadMulti call.
  *
  * @param r: run state

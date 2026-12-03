@@ -1,8 +1,8 @@
 /*
  * SID memory stream check, built by test/bench/build.sh.
  * Needs one USBSID-Pico board with the SID stream (US_FEATURE_SIDSTREAM) firmware attached. Not part of
- * CI. Talks raw libusb to the stream interface only, another program can
- * keep using the data interface at the same time.
+ * CI. Talks raw libusb to its stream interface only, another program can
+ * keep using a data interface at the same time.
  *
  * Usage: stream_dump [-r rate] [-s seconds] [-m sidmask]
  *
@@ -10,9 +10,9 @@
  *   -s  run time in seconds (default 5)
  *   -m  SID mask, bit n = SID n+1, 0 = all configured (default 0)
  *
- * Prints INFO before and after, per second the frame count per SID, the
- * sequence gaps (skipped ticks), the frames built
- * late and with a non USB bus owner, and the last registers of every streamed SID. Ctrl-C ends the run
+ * Prints INFO before and after, per second a frame count per SID,
+ * sequence gaps (skipped ticks), frames built
+ * late and with a non USB bus owner, and the last registers of every streamed SID. Ctrl-C ends a run
  * early, still sends STOP and prints the summary.
  */
 

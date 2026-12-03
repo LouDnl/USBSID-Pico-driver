@@ -43,6 +43,6 @@ EXTRA_DIST = \
 libusbsiddrv_a_SOURCES =
 noinst_HEADERS = usbsid_protocol.h USBSID.h USBSIDInterface.h USBSID_Manager.h USBSIDManagerInterface.h
 
-# Make sure we actually link the generated object files into the library:
+# Make sure we actually link generated object files into the library:
 libusbsiddrv_a_LIBADD = $(USBSIDDRIVER)
 # endif HAVE_USBSID

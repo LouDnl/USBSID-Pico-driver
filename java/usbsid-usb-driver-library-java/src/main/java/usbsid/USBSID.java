@@ -128,7 +128,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     return item;
   }
   private int diff() {
-    /* Bytes waiting in the ring, counted across the wrap-around */
+    /* Bytes waiting in the ring, counted across wrap-around */
     return (ring_write - ring_read + ring_buffer.length) % ring_buffer.length;
   }
 
@@ -160,7 +160,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     }
   }
 
-  /* Move one write of 4 bytes from the ring into the packet */
+  /* Move one write of 4 bytes from the ring into a packet */
   private void USBSID_popwrite()
   { /* Only call this from the Thread loop! */
     for (int i = 0; i < rec; i++) {
@@ -171,8 +171,8 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
   private void USBSID_flushbuffer()
   { /* Only call this from the Thread loop! */
     /* A flush is a deadline, all that waits in the ring goes into this packet.
-       Clear the flag first, a flush raised during the send stays raised.
-       More than one packet keeps the flag raised for the following loop. */
+       Clear the flag first, a flush raised during sending stays raised.
+       More than one packet keeps the flag raised for a following loop. */
     flush_buffer = false;
     int waiting = diff();
     while (waiting >= rec && (buffer_pos + rec) <= cap) {
@@ -187,7 +187,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
 
   private void USBSID_drainbuffer()
   { /* Only call this from the Thread loop! */
-    /* Send the writes queued at entry, later writes do not extend the drain */
+    /* Send writes queued at entry, later writes do not extend the drain */
     int waiting = diff();
     while (waiting >= rec) {
       USBSID_popwrite();
@@ -251,7 +251,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     thread.start();
   }
 
-  /* Stop and join the driver thread, then drop the ring contents */
+  /* Stop and join the driver thread, then drop all ring contents */
   void USBSID_stopthread()
     throws InterruptedException
   {
@@ -415,7 +415,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
 
   /**
    * @return true when the device is unplugged or OUT transfers keep failing,
-   *         close and open the device again
+   *         close and reopen it in that case
    */
   @Override
   public boolean USBSID_isdevicelost()
@@ -732,12 +732,12 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
    * Read one SID register with a plain READ packet.
    * Send all queued ring buffer writes first to keep the write order.
    * The reply wait is 1 s. The javax.usb path cancels a timed out transfer in
-   * slices of the org.usb4java.javax.timeout property (default 5 s), the call
+   * slices of its org.usb4java.javax.timeout property (default 5 s), a call
    * returns after up to one extra slice.
    * A board with an unacknowledged config (v1.5+ PCB) does not answer reads.
    *
    * @param addr register address, 0 to 255, SID local addressing
-   * @return the register value 0 to 255, -1 on invalid address, closed device,
+   * @return register value 0 to 255, -1 on invalid address, closed device,
    *         failed send, timeout or exception
    */
   @Override
@@ -767,7 +767,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
   /**
    * Read the compiled firmware feature bits with US_FEATURES.
    *
-   * @return the Config.Feature bit mask 0 to 255, -1 on short reply or exception
+   * @return Config.Feature bit mask 0 to 255, -1 on short reply or exception
    */
   @Override
   public int USBSID_getfeatures()
@@ -789,7 +789,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
    * {0x80, length, chars}. A string reply never reports batch read support.
    *
    * @param reply received bytes
-   * @return the version integer (81 = 0.8.1), 0 for a string without digits,
+   * @return version integer (81 = 0.8.1), 0 for a string without digits,
    *         -1 for an empty reply
    */
   static int parseFwVersion(byte[] reply)
@@ -814,7 +814,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
   /**
    * Read the firmware version integer once per open.
    *
-   * @return the version integer (81 = 0.8.1), -1 on closed device or failure
+   * @return version integer (81 = 0.8.1), -1 on closed device or failure
    */
   @Override
   public int USBSID_getfwversionint()
@@ -832,7 +832,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     return -1;
   }
 
-  /* Batch READ packet: header with the register count, then the registers */
+  /* Batch READ packet: header with register count, then the registers */
   static byte[] batchReadPacket(int[] regs)
   {
     final byte[] message = new byte[regs.length + 1];
@@ -899,13 +899,13 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
 
   /**
    * Request a SID type on a clone chip SID with CLONE_SET_SIDTYPE.
-   * The board config is unchanged unless the result status is CLONE_OK.
+   * Board config is unchanged unless the result status is CLONE_OK.
    *
    * @param socket socket 1 or 2
    * @param sid SID 1 or 2 of the socket
    * @param type SIDType, 2 = 8580, 3 = 6581, 4 = FMOpl
    * @param variant chip variant, 0 = chip default
-   * @return the reply, null on invalid argument, short reply or exception
+   * @return reply bytes, null on invalid argument, short reply or exception
    */
   @Override
   public CloneResult USBSID_clonesetsidtype(int socket, int sid, int type, int variant)
@@ -924,7 +924,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
   }
 
   /**
-   * Push the board SID types to the clone chips with CLONE_SYNC.
+   * Push SID types of the board to its clone chips with CLONE_SYNC.
    *
    * @param socketMask bit 0 socket 1, bit 1 socket 2, 0 = both
    * @return 4 CloneStatus values {S1 SID1, S1 SID2, S2 SID1, S2 SID2},
@@ -952,7 +952,7 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
    *
    * @param socket socket 1 or 2
    * @param sid SID 1 or 2 of the socket
-   * @return the reply, null on invalid argument, short reply or exception
+   * @return reply bytes, null on invalid argument, short reply or exception
    */
   @Override
   public CloneCaps USBSID_clonegetcaps(int socket, int sid)

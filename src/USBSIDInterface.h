@@ -59,7 +59,7 @@ extern "C" {
     uint32_t processed;  /* Main interface packets the firmware processed */
   } USBSIDstreamstate;
 
-  /* Raw frame callback, runs in the stream event thread ~ no USB I/O on the
+  /* Raw frame callback, runs in the stream event thread ~ no USB I/O on this
    * same board from inside it */
   typedef void (*USBSIDstreamcb)(const uint8_t *frame, int len, void *user);
 #endif /* USBSID_SID_STREAM */

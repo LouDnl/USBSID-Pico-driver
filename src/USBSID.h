@@ -31,12 +31,12 @@
 /**
  * Compile time options (define on the compiler command line):
  *   USBSID_SID_STREAM  Build the SID register stream host API (USBSID_StreamStart,
- *                      USBSID_ReadCached, USBSID_GetSidMemory and the C wrappers)
+ *                      USBSID_ReadCached, USBSID_GetSidMemory and C wrappers)
  *                      Off by default, future use, needs firmware built with
  *                      ENABLE_SID_STREAM (USE_SID_STREAM, USB interface 7,
  *                      US_FEATURES bit 6), define for all files that include
- *                      the driver headers
- *   USE_VENDOR_ITF     Use the vendor interface for CDC (always on for macOS)
+ *                      driver headers
+ *   USE_VENDOR_ITF     Use vendor interface for CDC (always on for macOS)
  *   USBSID_DEBUG       Debug output
  */
 
@@ -142,12 +142,12 @@ namespace USBSID_NS
     PRODUCT_ID     = 0x4011,
     ACM_CTRL_DTR   = 0x01,
     ACM_CTRL_RTS   = 0x02,
-#ifndef USE_VENDOR_ITF /* By default the driver uses the CDC port */
+#ifndef USE_VENDOR_ITF /* By default this driver uses the CDC port */
     /**
-     * From firmware version v0.8.0+ the
+     * From firmware version v0.8.0+
      * Vendor ITF calls in firmware are
      * handled in exactly the same way
-     * as the CDC calls */
+     * as CDC calls */
     EP_OUT_ADDR    = 0x02,
     EP_IN_ADDR     = 0x82,
     LEN_IN_BUFFER  = 1,   /* CDC replies carry only the requested bytes */
@@ -163,7 +163,7 @@ namespace USBSID_NS
 
   /* Protocol constants: command bytes, config sub commands, config item ids,
    * upload ids, feature bits, buffer sizes and SID stream constants. Copy of
-   * the firmware header, regenerate with the sync script, never edit. */
+   * the firmware header, regenerate with its sync script, never edit. */
   #ifdef _USBSID_PROTOCOL_H_ /* First undefine */
   #undef _USBSID_PROTOCOL_H_
   #endif
@@ -242,7 +242,7 @@ namespace USBSID_NS
    * For some reason both 1022727 and 1022730 are
    * mentioned as NTSC clock cycles per second
    * Going for the rates specified by Vice it should
-   * be 1022730, except in the link about raster time
+   * be 1022730, except in a link about raster time
    * on c64 wiki it's 1022727.
    * I chose to implement both, let's see how this
    * works out
@@ -626,12 +626,12 @@ namespace USBSID_NS
       void USBSID_WriteRingCycledN(const uint8_t *items, int count);           /* Write count x (reg, val, cycles hi, cycles lo) to ringbuffer, one lock and one wakeup */
 
       /* Threading */
-      void USBSID_EnableThread(void);                                          /* Enable the thread on the fly */
-      void USBSID_DisableThread(void);                                         /* Disable the running thread and switch to non threaded and cycled on the fly */
+      void USBSID_EnableThread(void);                                          /* Enable threading on the fly */
+      void USBSID_DisableThread(void);                                         /* Disable a running thread and switch to non threaded and cycled on the fly */
 
       /* Ringbuffer */
       void USBSID_SetFlush(void);                                              /* Set flush buffer flag to 1 */
-      void USBSID_Flush(void);                                                 /* Same as USBSID_SetFlush, only the driver thread sends the buffer */
+      void USBSID_Flush(void);                                                 /* Same as USBSID_SetFlush, only the driver thread sends this buffer */
       void USBSID_SetBufferSize(int size);                                     /* Set the buffer size for storing writes */
       void USBSID_SetDiffSize(int size);                                       /* Set the minimum size difference between head & tail */
       void USBSID_ResetRingBuffer(void);                                       /* Resets the ringbuffer to default state */
@@ -639,7 +639,7 @@ namespace USBSID_NS
       int USBSID_RingFree(void);                                               /* Free bytes in the ringbuffer, unlocked estimate */
 
       /* Thread utils */
-      void USBSID_RestartThread(bool with_cycles);                             /* Restart the thread that handles the ringbuffer */
+      void USBSID_RestartThread(bool with_cycles);                             /* Restart a thread that handles the ringbuffer */
       static void *_USBSID_Thread(void *context)                               /* Internal wrapper to start the thread */
       { /* Required for supplying private function to pthread_create */
         return ((USBSID_Class *)context)->USBSID_Thread();

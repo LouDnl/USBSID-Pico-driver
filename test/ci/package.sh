@@ -6,8 +6,8 @@
 #
 #   native  source archives (.tar.gz and .zip) of src/ and libusbsiddrv-vice/,
 #           each with LICENSE, README.md and a VERSION file. The VICE archive
-#           gets the src sources, copied in by sync_vice.sh
-#   java    the built driver JAR and its dependency reduced POM, run after
+#           gets src sources, copied in by sync_vice.sh
+#   java    built driver JAR and its dependency reduced POM, run after
 #           `mvn package` in java/usbsid-usb-driver-library-java
 #
 # <version> is the tag without its prefix: 1.0.0 for v1.0.0, 1.2 for

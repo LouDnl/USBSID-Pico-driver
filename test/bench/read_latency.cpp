@@ -5,7 +5,7 @@
  * Usage: read_latency [-n iterations] [--probe]
  *
  *   -n N     samples per case (default 2000)
- *   --probe  also query the firmware READ_COST_PROBE (firmware built with
+ *   --probe  also query firmware READ_COST_PROBE (firmware built with
  *            -DREAD_COST_PROBE=1), reports bus read cost in PHI1 cycles,
  *            skips the USBSID_ReadMulti cases
  */

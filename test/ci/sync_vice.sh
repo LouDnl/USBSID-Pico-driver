@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
-# Copy the driver sources from src/ and the root README.md and LICENSE into
+# Copy driver sources from src/ and the root README.md and LICENSE into
 # libusbsiddrv-vice/.
 #
 # Usage: test/ci/sync_vice.sh
 #
-# libusbsiddrv-vice/ holds only Makefile.am and NOTICE.md, the rest of the
+# libusbsiddrv-vice/ holds only Makefile.am and NOTICE.md, the rest of
 # VICE driver is src/*.cpp, src/*.h, README.md and LICENSE. Existing files with
-# the same names are replaced, nothing else in the directory is touched.
+# identical names are replaced, nothing else in the directory is touched.
 
 set -eu
 

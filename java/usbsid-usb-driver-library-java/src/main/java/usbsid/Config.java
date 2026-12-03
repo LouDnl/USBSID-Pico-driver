@@ -103,7 +103,7 @@ public class Config /* implements IConfig */ {
   }
 
   public enum Cfg {
-    RESET_USBSID((byte)0x20),  /* Resets the MCU including the USB connection */
+    RESET_USBSID((byte)0x20),  /* Resets the MCU including its USB connection */
 
     READ_CONFIG((byte)0x30),  /* Read full config as bytes */
     APPLY_CONFIG((byte)0x31),  /* Apply config from memory */
@@ -247,7 +247,7 @@ public class Config /* implements IConfig */ {
   /** Reply of CLONE_SET_SIDTYPE. */
   public static class CloneResult {
     public final int status;  /* CloneStatus value, 0 on success */
-    public final int type;  /* SIDType in the board config after the call */
+    public final int type;  /* SIDType in a board config after the call */
     public final int variant;  /* Variant applied, 0 = chip default */
     public final boolean persisted;  /* Chip and board config stored the change */
 
@@ -294,7 +294,7 @@ public class Config /* implements IConfig */ {
      * Parse a CLONE_CAPS reply.
      *
      * @param r reply bytes 0 to 7
-     * @return the capabilities, null for a reply shorter than 8 bytes
+     * @return parsed capabilities, null for a reply shorter than 8 bytes
      */
     public static CloneCaps fromReply(byte[] r) {
       if (r == null || r.length < CLONE_CAPS_LEN) return null;

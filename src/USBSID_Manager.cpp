@@ -91,9 +91,9 @@ bool USBSID_Manager::OpenAll(
   return !devices_.empty();
 }
 
-/* BuildLogicalMap() numbers the SIDs of a board by the SID id from its firmware
+/* BuildLogicalMap() numbers SIDs of a board by the SID id from its firmware
  * (READ_SOCKETCFG bytes 8 and 9, one nibble per socket SID)
- * This id is also the register block the firmware routes to it (id * 0x20)
+ * This id is also the register block that firmware routes to it (id * 0x20)
  * Default presets keep ids in socket order, flipped and mixed presets do not */
 void USBSID_Manager::BuildLogicalMap(void)
 {
@@ -146,7 +146,7 @@ void USBSID_Manager::BuildLogicalMap(void)
     }
 
     /* In id order, a mirrored id (two sockets on one address) is one slot
-     * A write to it reaches both, the type of the first socket is used */
+     * A write to it reaches both, first socket's type is used */
     std::stable_sort(found.begin(), found.end(),
                      [](const Found &x, const Found &y) { return x.id < y.id; });
     int last_id = -1;

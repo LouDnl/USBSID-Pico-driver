@@ -135,7 +135,7 @@ public class USBSIDDevice {
   private static final int MAX_OUT_FAILURES = 3;
   /** Reply wait of a request without an own timeout, javax.usb path, in ms. */
   private static final int USBX_REPLY_TIMEOUT_MS = 10000;
-  /** Wait for the request lock beyond the reply timeout, in ms. */
+  /** Wait for the request lock beyond a reply timeout, in ms. */
   private static final int LOCK_SLACK_MS = 10000;
 
   /* One request and reply pair at a time */
@@ -486,7 +486,7 @@ public class USBSIDDevice {
       }
     }
 
-    /* Wait until the IRP completes or the timeout passes */
+    /* Wait until the IRP completes or a timeout passes */
     private static void awaitIrp(UsbIrp irp, int timeout_ms)
     {
       final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout_ms);
@@ -510,7 +510,7 @@ public class USBSIDDevice {
       throws UsbException
     {
       /* Beats me why this is, but hey it works ;) */
-      byte[] data = new byte[len * 2]; /* double the size of the read length for 2nd URB package */
+      byte[] data = new byte[len * 2]; /* double the read length for 2nd URB package */
       try {
         pipe_out.syncSubmit(buffer);
         final UsbIrp irp = pipe_in.asyncSubmit(data);
@@ -912,7 +912,7 @@ public class USBSIDDevice {
       kernel_isDetached = false;
     }
 
-    /* Handle events until the OUT transfer completes or the timeout passes */
+    /* Handle events until the OUT transfer completes or a timeout passes */
     private static boolean waitPendingL(int timeout_ms)
     {
       final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout_ms);
@@ -999,7 +999,7 @@ public class USBSIDDevice {
         if (r_out == LibUsb.ERROR_NO_DEVICE) noteDeviceGone();
         if (r_out != LibUsb.SUCCESS) throw new LibUsbException("[USBSID] OUT transfer failed", r_out);
         /* Beats me why this is, but hey it works ;) */
-        ByteBuffer data = ByteBuffer.allocateDirect(len * 2); /* double the size of the read length for 2nd URB package */
+        ByteBuffer data = ByteBuffer.allocateDirect(len * 2); /* double the read length for 2nd URB package */
         IntBuffer t_in = IntBuffer.allocate(1);
         int r_in = LibUsb.bulkTransfer(devh, ep_in, data, t_in, timeout_ms);
         if (r_in != LibUsb.SUCCESS) {
@@ -1052,7 +1052,7 @@ public class USBSIDDevice {
 
   /**
    * @return true when the device is unplugged or OUT transfers keep failing,
-   *         close and open the device again
+   *         close and reopen it in that case
    */
   public static boolean isDeviceLost()
   {
@@ -1451,7 +1451,7 @@ public class USBSIDDevice {
    * @param timeout_ms reply timeout in ms, 0 or less selects the default
    *        (libusb 2 s, javax.usb 10 s)
    * @return len bytes, zero filled after a short reply, null when the javax.usb
-   *         path fails or times out and when the request lock stays busy
+   *         path fails or times out and when a request lock stays busy
    * @throws RuntimeException when the libusb path fails or times out
    */
   public static byte[] syncRead(byte[] buffer, int len, int timeout_ms)
@@ -1467,7 +1467,7 @@ public class USBSIDDevice {
    * @param buffer request bytes
    * @param len maximum reply length in bytes
    * @param timeout_ms reply timeout in ms, 0 or less selects the default
-   * @return the received bytes, see syncRead() for failures
+   * @return received bytes, see syncRead() for failures
    */
   public static byte[] syncReadActual(byte[] buffer, int len, int timeout_ms)
   {
@@ -1578,7 +1578,7 @@ public class USBSIDDevice {
    * @param len maximum reply length in bytes
    * @param timeout_ms reply timeout in ms
    * @param args bytes 2 to 5 of the request
-   * @return the received bytes, see syncReadActual()
+   * @return received bytes, see syncReadActual()
    */
   public static byte[] rwConfigCommandActual(
     int command,

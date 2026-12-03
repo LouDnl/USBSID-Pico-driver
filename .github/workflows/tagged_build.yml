@@ -1,6 +1,6 @@
 name: C/C++ driver tagged build
 
-# Tag d<date> (e.g. d20261024) publishes a snapshot of the C/C++ driver: the
+# Tag d<date> (e.g. d20261024) publishes a snapshot of the C/C++ driver, with
 # same source archives as an official release, attached as a prerelease that
 # is never marked latest. Not v*: that is release-native.yml. Not java-v*: the
 # Java driver has its own tags and workflow, see release-java.yml.
@@ -49,7 +49,7 @@ jobs:
           SOURCE_TAG: ${{ steps.vars.outputs.tag }}
         run: |
           echo "**Commits in this tagged build:**" > release_notes.md
-          # The tag before this one, Java tags included, or the whole history the first time round
+          # Previous tag, Java tags included, or whole history the first time round
           PREV=$(git tag --sort=-version:refname | grep -vx "$SOURCE_TAG" | head -n 1 || true)
           if [ -n "$PREV" ]; then
             git log "$PREV..HEAD" --oneline -- src libusbsiddrv-vice >> release_notes.md

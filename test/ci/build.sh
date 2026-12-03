@@ -5,7 +5,7 @@
 # Usage: test/ci/build.sh <src|vice>
 #
 #   src   driver-repo/src: C++ library, C interfaces, C++ and C API tests
-#   vice  driver-repo/libusbsiddrv-vice: the src sources copied in by
+#   vice  driver-repo/libusbsiddrv-vice: src sources copied in by
 #         sync_vice.sh, same as src plus a test of the calls VICE makes
 #
 # Besides CXXSTDS every target gets one build without C++ exceptions, the way
@@ -22,8 +22,8 @@
 # host API, off by default). Stream tests only exist in the second variant,
 # output directories of that variant end in -stream.
 #
-# Per C++ standard: every .cpp compiles to an object, the objects form a
-# static and a shared library, the test programs link against the static
+# Per C++ standard: every .cpp compiles to an object, these objects form a
+# static and a shared library, test programs link against the static
 # library and run. The tests need no hardware.
 
 set -eu

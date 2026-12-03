@@ -10,7 +10,7 @@ For using multiple boards at once refer to [USBSID_Manager.h](src/USBSID_Manager
 For native C applications refer to [USBSIDManagerInterface.h](src/USBSIDManagerInterface.h) which is a wrapper around the multiboard C++ functions.  
 
 ## Vice
-[libusbsiddrv-vice](libusbsiddrv-vice) holds the `Makefile.am` for the driver in Vice (`vice/src/lib/libusbsiddrv`), the sources are the ones in [src](src). Run `test/ci/sync_vice.sh` to copy `src/*.cpp`, `src/*.h`, `README.md` and `LICENSE` into it, or use the `USBSID-Pico-driver-vice-<version>` archive of a release. See [NOTICE.md](libusbsiddrv-vice/NOTICE.md).  
+[libusbsiddrv-vice](libusbsiddrv-vice) holds `Makefile.am` for the driver in Vice (`vice/src/lib/libusbsiddrv`), its sources are in [src](src). Run `test/ci/sync_vice.sh` to copy `src/*.cpp`, `src/*.h`, `README.md` and `LICENSE` into it, or use the `USBSID-Pico-driver-vice-<version>` archive of a release. See [NOTICE.md](libusbsiddrv-vice/NOTICE.md).  
 
 # Java API
 See the interface file for available functions [IUSBSID.java](java/usbsid-usb-driver-library-java/src/main/java/usbsid/IUSBSID.java).  
@@ -31,7 +31,7 @@ Target applies to every following open until changed. Open fails when no board m
 A Javascript driver example around [USBSID-Player](https://github.com/LouDnl/USBSID-Player) can be found in the main repo [examples dir](https://github.com/LouDnl/USBSID-Pico/examples/config-tool-web/uspico).  
 Two older examples with jsSID are in the [Javascript](https://github.com/LouDnl/USBSID-Pico-driver/javascript).  
 ```shell
-# to run them clone the repository and run the respective `web.py` file in the example directory.
+# to run them clone this repository and run `web.py` in the example directory.
 git clone https://github.com/LouDnl/USBSID-Pico-driver
 
 # change directory

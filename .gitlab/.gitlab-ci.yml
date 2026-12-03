@@ -9,7 +9,7 @@
 # Builds and tests run through test/ci/build.sh, release files are staged by
 # test/ci/package.sh, both shared with GitHub.
 #
-# This file is not at the repository root: set the project's CI/CD
+# This file is not at repository root: set the project's CI/CD
 # configuration file (Settings > CI/CD > General pipelines) to
 # .gitlab/.gitlab-ci.yml.
 #
@@ -24,8 +24,8 @@ variables:
   # Set this to "true" here, or as a CI/CD variable in the gitlab.com
   # project, to run them.
   PUBLIC_PIPELINES_ENABLED: "false"
-  # Windows runner tag. The default is the gitlab.com SaaS runner, set this in
-  # the project CI/CD variables on an instance with its own Windows runner.
+  # Windows runner tag. The default is a gitlab.com SaaS runner, set this in
+  # project CI/CD variables on an instance with its own Windows runner.
   WINDOWS_RUNNER_TAG: "saas-windows-medium-amd64"
   # Linux runner tag, the default for every job without its own tags. Keeps
   # untagged jobs off the macOS shell runner. gitlab.com SaaS runners do not
@@ -172,10 +172,10 @@ native:macos15-intel:
   tags:
     - macos-15-intel
 
-# MSYS2 through choco, like the player. The runner shell is PowerShell, so
-# the bash part is written to a file and run through the msys2 login shell.
+# MSYS2 through choco, like the player. Runner shell is PowerShell, so
+# its bash part is written to a file and run through the msys2 login shell.
 # CHERE_INVOKING keeps that shell in the project directory, MSYSTEM (a matrix
-# variable) selects the UCRT64 or CLANG64 environment.
+# variable) selects UCRT64 or CLANG64 environment.
 native:windows:
   extends: .rules_native
   stage: build
@@ -237,7 +237,7 @@ java:build:
 
 # ============================================================================
 # RELEASE FILES
-# The package jobs hand their job id and the version to the create jobs
+# Package jobs hand their job id and version to the create jobs
 # through a dotenv report, for direct links to each release file.
 # ============================================================================
 
@@ -269,7 +269,7 @@ package:native:
       optional: true
     - job: native:windows
 
-# JAR and POM from the JDK the POM targets, after every JDK build passed
+# JAR and POM from a JDK that the POM targets, after every JDK build passed
 package:java:
   extends:
     - .java_maven
@@ -292,7 +292,7 @@ package:java:
   needs:
     - job: java:build
 
-# Commits since the previous tag of the same kind, limited to NOTES_PATHS
+# Commits since previous tag of the same kind, limited to NOTES_PATHS
 .release_notes:
   stage: package
   image: alpine:latest
