@@ -2390,6 +2390,7 @@ int USBSID_Class::LIBUSB_OpenDevice(void)
    * Auto-detach makes libusb detach/reattach the kernel driver
    * around libusb_claim_interface / libusb_release_interface */
   rc = libusb_set_auto_detach_kernel_driver(devh, 1);
+  us_AutoDetach = (rc == 0);
   if (rc == LIBUSB_ERROR_NOT_SUPPORTED) {
     rc = 0;
   } else if (rc < 0) {
@@ -2409,17 +2410,26 @@ void USBSID_Class::LIBUSB_CloseDevice(void)
     /* no need to detach again... */
     rc = libusb_release_interface(devh, start_if);
 #else
-    libusb_release_interface(devh, 0);
+    /* Release data interface first: CDC-ACM probe on interface 0 fails with
+     * EBUSY while interface 1 is claimed */
     libusb_release_interface(devh, 1);
+    libusb_release_interface(devh, 0);
 
-    rc = libusb_attach_kernel_driver(devh, 0);
-    /* Device already gone after reboot (e.g. bootloader) is expected */
-    if (rc < 0 && rc != LIBUSB_ERROR_NOT_FOUND && rc != LIBUSB_ERROR_NO_DEVICE) {
-      fprintf(stderr, "Attach error on interface 0: %s\n", libusb_error_name(rc));
+    /* Auto-detach reattaches kernel driver on release, second attach fails
+     * with EBUSY and probes twice */
+    if (!us_AutoDetach) {
+      rc = libusb_attach_kernel_driver(devh, 0);
+      /* Expected: device gone after reboot (e.g. bootloader), or no kernel
+       * driver attach support (Windows WinUSB backend) */
+      if (rc < 0 && rc != LIBUSB_ERROR_NOT_FOUND && rc != LIBUSB_ERROR_NO_DEVICE
+          && rc != LIBUSB_ERROR_NOT_SUPPORTED) {
+        fprintf(stderr, "Attach error on interface 0: %s\n", libusb_error_name(rc));
+      }
     }
 #endif
     libusb_close(devh);
     devh = NULL;
+    us_AutoDetach = false;
   }
   return;
 }

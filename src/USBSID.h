@@ -346,6 +346,7 @@ namespace USBSID_NS
       /* LIBUSB related */
       libusb_context *ctx = NULL;
       struct libusb_device_handle *devh = NULL;
+      bool us_AutoDetach = false;                    /* libusb reattaches kernel driver on release */
       struct libusb_transfer *transfer_out = NULL;   /* OUT-going transfers (OUT from host PC to USB-device) */
       struct libusb_transfer *transfer_in = NULL;    /* IN-coming transfers (IN to host PC from USB-device) */
       std::atomic_bool transfer_out_pending{false};  /* for better transfer out sync, set by callbacks in any event thread */
