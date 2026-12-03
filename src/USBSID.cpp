@@ -110,7 +110,7 @@ USBSID_Class::~USBSID_Class()
       us_Initialised = false;
     }
   }
-  USBSID_DeInitRingBuffer(); /* no-op after Close(), frees a ring left by a failed thread start */
+  USBSID_DeInitRingBuffer(); /* safety net, no-op without ring */
   if (write_buffer) us_free(write_buffer);
   if (thread_buffer) us_free(thread_buffer);
   if (result) us_free(result);
@@ -138,6 +138,10 @@ int USBSID_Class::USBSID_Init(bool start_threaded, bool with_cycles)
       /* Start thread on init */
       if (threaded) {
         rc = USBSID_InitThread();
+        if (rc < 0) {
+          LIBUSB_Exit();  /* release device for clean retry */
+          return -1;
+        }
       }
       us_PortIsOpen = true;
       if (!passive) {
@@ -1769,6 +1773,12 @@ int USBSID_Class::USBSID_InitThread(void)
   error = pthread_create(&this->us_ptid, NULL, &this->_USBSID_Thread, this);
   if (error != 0) {
     USBERR(stderr, "[USBSID] Thread can't be created :[%s]\n", strerror(error));
+    /* No thread: undo setup and report failure */
+    us_thread--;
+    run_thread = 0;
+    threaded = withcycles = false;
+    USBSID_DeInitRingBuffer();
+    return -1;
   }
   return rc;
 }
