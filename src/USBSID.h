@@ -519,7 +519,7 @@ namespace USBSID_NS
       const std::string& USBSID_GetSerial(void) const { return opened_serial; }
 
       /* USBSID */
-      int USBSID_Init(bool start_threaded, bool with_cycles);                  /* Well it inits? */
+      int USBSID_Init(bool start_threaded, bool with_cycles);                  /* Well it inits? Threaded ring mode: with_cycles true = cycled, false = plain */
       int USBSID_Close(void);                                                  /* And this does not */
       int USBSID_GetInstanceID(void){ return us_InstanceID; };                 /* Does it count? */
       bool USBSID_isInitialised(void){ return us_Initialised; };               /* Probability 50% */
@@ -626,7 +626,7 @@ namespace USBSID_NS
       void USBSID_WriteRingCycledN(const uint8_t *items, int count);           /* Write count x (reg, val, cycles hi, cycles lo) to ringbuffer, one lock and one wakeup */
 
       /* Threading */
-      void USBSID_EnableThread(void);                                          /* Enable threading on the fly */
+      void USBSID_EnableThread(void);                                          /* Enable threading on the fly, starts in cycled ring mode, running thread keeps its mode */
       void USBSID_DisableThread(void);                                         /* Disable a running thread and switch to non threaded and cycled on the fly */
 
       /* Ringbuffer */
@@ -639,7 +639,7 @@ namespace USBSID_NS
       int USBSID_RingFree(void);                                               /* Free bytes in the ringbuffer, unlocked estimate */
 
       /* Thread utils */
-      void USBSID_RestartThread(bool with_cycles);                             /* Restart a thread that handles the ringbuffer */
+      void USBSID_RestartThread(bool with_cycles);                             /* Restart a thread that handles the ringbuffer, with_cycles true = cycled ring mode, false = plain */
       static void *_USBSID_Thread(void *context)                               /* Internal wrapper to start the thread */
       { /* Required for supplying private function to pthread_create */
         return ((USBSID_Class *)context)->USBSID_Thread();

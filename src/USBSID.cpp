@@ -1764,7 +1764,7 @@ int USBSID_Class::USBSID_InitThread(void)
   /* Init ringbuffer */
   flush_buffer = 0;
   run_thread = buffer_pos = 1;
-  threaded = withcycles = true;
+  threaded = true;  /* withcycles: set by caller */
   pthread_mutex_lock(&us_mutex);
   USBSID_InitRingBuffer(ring_size, diff_size);
   us_thread++;
@@ -1834,6 +1834,7 @@ void USBSID_Class::USBSID_EnableThread(void)
   if (!us_PortIsOpen) return;
   USBDBG(stdout, "[USBSID] Enable thread (%d)\n", USBSID_IsRunning());
   if (USBSID_IsRunning() != 1) {
+    withcycles = true;
     USBSID_InitThread();
   }
   return;
