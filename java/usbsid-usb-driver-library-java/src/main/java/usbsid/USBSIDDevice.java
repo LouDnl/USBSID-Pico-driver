@@ -146,6 +146,8 @@ public class USBSIDDevice {
   /* One request and reply pair at a time */
   private static final ReentrantLock us_requestLock = new ReentrantLock();
   private static volatile boolean us_deviceLost = false;
+  /* libusb error code of last failed open, 0 without one */
+  private static volatile int us_openError = 0;
   private static volatile long us_outErrors = 0;
   private static int us_outFailures = 0;
 
@@ -1085,6 +1087,16 @@ public class USBSIDDevice {
     return us_deviceLost;
   }
 
+  /**
+   * Tell why the last open failed.
+   *
+   * @return libusb error code such as LibUsb.ERROR_BUSY, 0 without a USB error
+   */
+  public static int getopenerror_USBSID()
+  {
+    return us_openError;
+  }
+
   /* Count of failed OUT transfers since start */
   static long outErrorCount()
   {
@@ -1388,10 +1400,14 @@ public class USBSIDDevice {
     if (!us_overrideDriver) setDriverType();
     resetLinkState();
     us_openedSerial = "";
+    us_openError = 0;
     if (us_isUSBX) {
       try {
         USBX.openUSBX();
       } catch (UsbException UE) {
+        if (UE instanceof UsbPlatformException) {
+          us_openError = ((UsbPlatformException)UE).getErrorCode();
+        }
         logger.warning("[USBSID] Exception occured: " + UE);
         UE.printStackTrace();
       }
@@ -1399,6 +1415,7 @@ public class USBSIDDevice {
       try {
         USBL.openLIBUSB();
       } catch (LibUsbException LUE) {
+        us_openError = LUE.getErrorCode();
         logger.warning("[USBSID] Exception occured: " + LUE);
         LUE.printStackTrace();
       }
