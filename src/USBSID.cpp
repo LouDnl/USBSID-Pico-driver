@@ -2249,9 +2249,10 @@ void USBSID_Class::USBSID_SendThreadBuffer(void)
       out_failures++;
       LIBUSB_CheckLost(err);
     } else {
-      libusb_handle_events_completed(ctx, NULL);
+      struct timeval tv = {0, 100000};  // 100 ms
+      libusb_handle_events_timeout_completed(ctx, &tv, NULL);
 #ifdef USE_VENDOR_ITF
-      struct timeval tv = {0, 500};  // 0.5 ms
+      tv = {0, 500};  // 0.5 ms
       libusb_handle_events_timeout_completed(ctx, &tv, NULL);
 #endif
     }
