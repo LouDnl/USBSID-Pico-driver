@@ -39,9 +39,14 @@
 package usbsid;
 
 // import java.io.*;
+import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -155,6 +160,9 @@ public class USBSIDDevice {
 
   /** Maximum hubs between root hub and board, board included */
   private static final int MAX_PORT_DEPTH = 8;
+
+  /* Linux sysfs directory of USB devices */
+  private static final Path SYSFS_USB = Paths.get("/sys/bus/usb/devices");
 
   /** One attached board, see enumerate_USBSID() */
   public static final class DeviceInfo
@@ -396,10 +404,28 @@ public class USBSIDDevice {
       return target;
     }
 
-    /* Read serial or product string, empty when unreadable. usb4java-javax
-       keeps device handle open, see releaseHandleX() */
+    /* Read serial or product string from sysfs, null when unavailable. Fits
+       usb4java-javax devices only. */
+    private static String sysfsStringX(UsbDevice dev, boolean serial)
+    {
+      if (!dev.getClass().getName().startsWith("org.usb4java.javax.")) return null;
+      try {
+        return readSysfsString(SYSFS_USB, usbxIdValue(dev, "getBusNumber"),
+          portPathX(dev), usbxIdValue(dev, "getDeviceAddress"),
+          serial ? "serial" : "product");
+      } catch (ReflectiveOperationException | RuntimeException e) {
+        logger.fine("[USBSID] Reading a sysfs string failed: " + e);
+      }
+      return null;
+    }
+
+    /* Read serial or product string, empty when unreadable. Linux sysfs leaves
+       a board closed, a descriptor read opens it: usb4java-javax keeps that
+       handle, see releaseHandleX() */
     private static String readStringX(UsbDevice dev, boolean serial)
     {
+      final String cached = sysfsStringX(dev, serial);
+      if (cached != null) return cached;
       try {
         return cleanString(serial ? dev.getSerialNumberString() : dev.getProductString());
       } catch (UsbException | UnsupportedEncodingException | RuntimeException e) {
@@ -1127,6 +1153,49 @@ public class USBSIDDevice {
     final java.lang.reflect.Method close = dev.getClass().getMethod("close");
     close.setAccessible(true);
     close.invoke(dev);
+  }
+
+  /* Return sysfs device name "bus-port.port", empty without bus or path */
+  static String sysfsName(int bus, List<Integer> path)
+  {
+    if (bus <= 0 || path.isEmpty()) return "";
+    final StringBuilder name = new StringBuilder().append(bus).append('-');
+    for (int i = 0; i < path.size(); i++) {
+      if (i > 0) name.append('.');
+      name.append(path.get(i));
+    }
+    return name.toString();
+  }
+
+  /**
+   * Read a string attribute of a device below a sysfs USB device directory.
+   *
+   * @param root sysfs USB device directory
+   * @param bus USB bus number
+   * @param path root first port numbers
+   * @param address expected device number on its bus
+   * @param attribute file name, "serial" or "product"
+   * @return attribute value, null when missing, unreadable or of another device
+   */
+  static String readSysfsString(Path root, int bus, List<Integer> path,
+    int address, String attribute)
+  {
+    final String name = sysfsName(bus, path);
+    if (name.isEmpty()) return null;
+    final Path dir = root.resolve(name);
+    try {
+      if (Integer.parseInt(readLine(dir.resolve("devnum"))) != (address & 0xFF)) return null;
+      return cleanString(readLine(dir.resolve(attribute)));
+    } catch (IOException | NumberFormatException e) {
+      return null;
+    }
+  }
+
+  /* Read a one line sysfs file without its line end */
+  private static String readLine(Path file)
+    throws IOException
+  {
+    return new String(Files.readAllBytes(file), StandardCharsets.UTF_8).trim();
   }
 
   /* Convert board to root port numbers into root first path, port 0 marks
