@@ -44,6 +44,10 @@ import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -281,5 +285,29 @@ public class DeviceSelectTest
       assertEquals(id.getMethod("getPortNumber").getReturnType(), int.class);
       assertEquals(Class.forName(name).getMethod("close").getReturnType(), void.class);
     }
+  }
+
+  @Test
+  public void sysfsNameJoinsBusAndPorts()
+  {
+    assertEquals(USBSIDDevice.sysfsName(1, Arrays.asList(3, 2)), "1-3.2");
+    assertEquals(USBSIDDevice.sysfsName(2, Arrays.asList(7)), "2-7");
+    assertEquals(USBSIDDevice.sysfsName(0, Arrays.asList(7)), "");
+    assertEquals(USBSIDDevice.sysfsName(1, Collections.<Integer>emptyList()), "");
+  }
+
+  @Test
+  public void sysfsStringNeedsMatchingDevice() throws IOException
+  {
+    final Path root = Files.createTempDirectory("sysfs");
+    final Path dir = Files.createDirectory(root.resolve("1-3.2"));
+    Files.write(dir.resolve("devnum"), "6\n".getBytes(StandardCharsets.UTF_8));
+    Files.write(dir.resolve("serial"), "0123456789ABCDEF\n".getBytes(StandardCharsets.UTF_8));
+    final List<Integer> path = Arrays.asList(3, 2);
+
+    assertEquals(USBSIDDevice.readSysfsString(root, 1, path, 6, "serial"), "0123456789ABCDEF");
+    assertNull(USBSIDDevice.readSysfsString(root, 1, path, 7, "serial"));
+    assertNull(USBSIDDevice.readSysfsString(root, 1, path, 6, "product"));
+    assertNull(USBSIDDevice.readSysfsString(root, 1, Arrays.asList(4), 6, "serial"));
   }
 }
