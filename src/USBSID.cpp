@@ -168,7 +168,7 @@ int USBSID_Class::USBSID_Close(void)
   int e = LIBUSB_Exit();
   if (rc != -1) USBERR(stderr, "Expected rc == -1, received: %d\n", rc);
   if (e != 0) USBERR(stderr, "Expected e == 0, received: %d\n", e);
-  if (devh != NULL) USBERR(stderr, "Expected dev == NULL, received: %p\n", (void*)&devh);
+  if (devh != NULL) USBERR(stderr, "Expected dev == NULL, received: %p\n", (void*)devh);
   us_PortIsOpen = false;
   us_Initialised = false;
   USBDBG(stdout, "[USBSID] De-init finished\n");
