@@ -90,11 +90,6 @@
   #define LIBUSB_CALL
 #endif
 
-/* Macro wrapper around sizeof */
-#ifndef count_of
-#define count_of(a) (sizeof(a)/sizeof(uint8_t))
-#endif
-
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-variable"
 
