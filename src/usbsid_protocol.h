@@ -375,7 +375,7 @@ enum CloneChipIOBytes
 /**
  * @brief Clone chip request status
  * Reply status byte of CLONE_SET_SIDTYPE, CLONE_SYNC and CLONE_CAPS.
- * Any value other than CLONE_OK leaves the board config unchanged,
+ * Any value other than CLONE_OK leaves board config unchanged,
  * except a refused board save after a chip that stores the change
  * by itself: status != CLONE_OK with type == requested type.
  *
@@ -419,8 +419,8 @@ typedef enum ClonePersist
  *  7 = FMOpl variant mask, same layout as byte 2
  *
  * SIDKick-pico with Ultimate64 firmware: CLONE_CAPF_SKPICO_U64 set, FMOpl
- * absent from byte 1, byte 7 = 0. The firmware line comes from the last
- * SIDKick-pico version read of the socket, before that the reply matches
+ * absent from byte 1, byte 7 = 0. Firmware line comes from a socket's latest
+ * SIDKick-pico version read, before that, replies match
  * the regular firmware.
  *
  */
