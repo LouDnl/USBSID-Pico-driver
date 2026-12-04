@@ -168,7 +168,7 @@ int USBSID_Class::USBSID_Close(void)
   int e = LIBUSB_Exit();
   if (rc != -1) USBERR(stderr, "Expected rc == -1, received: %d\n", rc);
   if (e != 0) USBERR(stderr, "Expected e == 0, received: %d\n", e);
-  if (devh != NULL) USBERR(stderr, "Expected dev == NULL, received: %p\n", (void*)&devh);
+  if (devh != NULL) USBERR(stderr, "Expected dev == NULL, received: %p\n", (void*)devh);
   us_PortIsOpen = false;
   us_Initialised = false;
   USBDBG(stdout, "[USBSID] De-init finished\n");
@@ -1764,7 +1764,7 @@ int USBSID_Class::USBSID_InitThread(void)
   /* Init ringbuffer */
   flush_buffer = 0;
   run_thread = buffer_pos = 1;
-  threaded = withcycles = true;
+  threaded = true;  /* withcycles: set by caller */
   pthread_mutex_lock(&us_mutex);
   USBSID_InitRingBuffer(ring_size, diff_size);
   us_thread++;
@@ -1834,6 +1834,7 @@ void USBSID_Class::USBSID_EnableThread(void)
   if (!us_PortIsOpen) return;
   USBDBG(stdout, "[USBSID] Enable thread (%d)\n", USBSID_IsRunning());
   if (USBSID_IsRunning() != 1) {
+    withcycles = true;
     USBSID_InitThread();
   }
   return;
@@ -2248,9 +2249,10 @@ void USBSID_Class::USBSID_SendThreadBuffer(void)
       out_failures++;
       LIBUSB_CheckLost(err);
     } else {
-      libusb_handle_events_completed(ctx, NULL);
+      struct timeval tv = {0, 100000};  // 100 ms
+      libusb_handle_events_timeout_completed(ctx, &tv, NULL);
 #ifdef USE_VENDOR_ITF
-      struct timeval tv = {0, 500};  // 0.5 ms
+      tv = {0, 500};  // 0.5 ms
       libusb_handle_events_timeout_completed(ctx, &tv, NULL);
 #endif
     }
