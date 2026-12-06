@@ -175,10 +175,9 @@ public class Config /* implements IConfig */ {
     public static Cfg getCfgCmd(byte cmd) { return lookup.get(cmd); }
 }
 
-  /** Bits of the US_FEATURES reply. */
+  /** Bits of the US_FEATURES reply, bit 1 (0x02) is unused. */
   public enum Feature {
     RP2350(0x01),  /* Pico2 (RP2350), unset on Pico1 (RP2040) */
-    CLONE(0x02),  /* Clone chip config commands (CLONE_SET_SIDTYPE, CLONE_SYNC, CLONE_CAPS) */
     RGBVU(0x04),  /* RGB LED onboard */
     PIOUART(0x08),  /* PIO UART */
     NET(0x10),  /* WiFi/Bluetooth or USB net */
