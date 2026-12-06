@@ -468,7 +468,8 @@ namespace USBSID_NS
       int LIBUSB_DetachKernelDriver(void);
       int LIBUSB_ConfigureDevice(void);
       int LIBUSB_ReadIn(unsigned char *buff, size_t len, int *actual_length);
-      int LIBUSB_ReadReply(unsigned char *buff, size_t want, int timeout_ms);  /* Bounded reply read, bytes copied or -1 */
+      int LIBUSB_ReadReply(unsigned char *buff, size_t want, int timeout_ms,
+                           bool drain = true);  /* Bounded reply read, bytes copied or -1, drain drops a late reply on failure */
       void LIBUSB_DrainIn(void);
       void LIBUSB_CancelIn(void);
       void LIBUSB_CheckLost(int error);
@@ -591,6 +592,9 @@ namespace USBSID_NS
       void USBSID_SetPassive(bool on) { passive = on; }                        /* Call before USBSID_Init() to skip mute, bus clear and clock query on open */
       int USBSID_SendCommand(const unsigned char *buff, size_t len);           /* Send raw command bytes, returns bytes sent or -1 */
       int USBSID_ReadResponse(unsigned char *buff, size_t len);                /* Read up to len reply bytes, returns bytes read or -1 */
+      int USBSID_Xfer(const uint8_t *out, int out_len, uint8_t *in,           /* Drain stale IN, send out, read in_len reply bytes under cmd_mutex */
+                      int in_len, int timeout_ms);                           /* Bytes read, -2 send failed, -1 bad args, reply failed or timeout */
+      int USBSID_Recv(uint8_t *in, int in_len, int timeout_ms);              /* Read in_len reply bytes under cmd_mutex, late reply kept, bytes read or -1 */
       int USBSID_SendConfig(uint8_t sub, uint8_t a, uint8_t b,                 /* Send (COMMAND << 6 | CONFIG), sub, a..d as a 6 byte packet */
                             uint8_t c, uint8_t d);
       int USBSID_GetFeatures(void);                                            /* US_FEATURES bitmask, cached, -1 on failure */

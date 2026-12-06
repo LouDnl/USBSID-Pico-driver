@@ -879,6 +879,66 @@ int USBSID_Class::USBSID_ReadResponse(unsigned char *buff, size_t len)
 }
 
 /**
+ * @brief Send one packet and read its reply with bounded timeouts, returns bytes read or a negative error
+ *
+ * Holds cmd_mutex over drain, send and read, never takes us_mutex
+ * Drains stale IN data before sending, a failed reply read drains a late reply
+ * A reply of 64 bytes or more gets room for its zero length packet
+ *
+ * @param out Bytes to send
+ * @param out_len Number of bytes to send, 1 or more
+ * @param in Destination, receives at most in_len bytes, NULL allowed with in_len 0
+ * @param in_len Number of reply bytes wanted, 0 sends without reading
+ * @param timeout_ms Timeout for send and reply each, 0 or less uses QUERY_TIMEOUT_MS
+ * @return Bytes read, -2 send failed, -1 bad arguments, reply failed or timeout
+ */
+int USBSID_Class::USBSID_Xfer(const uint8_t *out, int out_len, uint8_t *in,
+                              int in_len, int timeout_ms)
+{
+  if (!us_PortIsOpen || devh == NULL || out == NULL || out_len <= 0) return -1;
+  if (in_len < 0 || (in_len > 0 && in == NULL)) return -1;
+  if (timeout_ms <= 0) timeout_ms = QUERY_TIMEOUT_MS;  /* libusb treats 0 as infinite */
+  int got = 0;
+  pthread_mutex_lock(&cmd_mutex);
+  if (!device_lost) LIBUSB_DrainIn();  /* drop stale replies */
+  int sent = 0;
+  const int ret = libusb_bulk_transfer(devh, EP_OUT_ADDR, const_cast<uint8_t *>(out),
+    out_len, &sent, timeout_ms);
+  if (ret < 0 || sent != out_len) {
+    USBERR(stderr, "[USBSID] Error sending %d byte packet, sent %d: %d, %s\n",
+      out_len, sent, ret, libusb_error_name(ret));
+    LIBUSB_CheckLost(ret);
+    got = -2;
+  } else if (in_len > 0) {
+    got = LIBUSB_ReadReply(in, (size_t)in_len, timeout_ms);
+  }
+  pthread_mutex_unlock(&cmd_mutex);
+  return got;
+}
+
+/**
+ * @brief Read one reply with a bounded timeout, returns bytes read or -1
+ *
+ * Holds cmd_mutex, never takes us_mutex, sends nothing
+ * Drains nothing on timeout, a late reply stays readable for a later call
+ * A reply of 64 bytes or more gets room for its zero length packet
+ *
+ * @param in Destination, receives at most in_len bytes
+ * @param in_len Number of reply bytes wanted, 1 or more
+ * @param timeout_ms Reply timeout, 0 or less uses QUERY_TIMEOUT_MS
+ * @return Bytes read, -1 on bad arguments, failure or timeout
+ */
+int USBSID_Class::USBSID_Recv(uint8_t *in, int in_len, int timeout_ms)
+{
+  if (!us_PortIsOpen || devh == NULL || in == NULL || in_len <= 0) return -1;
+  if (timeout_ms <= 0) timeout_ms = QUERY_TIMEOUT_MS;  /* libusb treats 0 as infinite */
+  pthread_mutex_lock(&cmd_mutex);
+  const int got = LIBUSB_ReadReply(in, (size_t)in_len, timeout_ms, false);  /* late reply stays queued */
+  pthread_mutex_unlock(&cmd_mutex);
+  return got;
+}
+
+/**
  * @brief Request SID type on one clone chip SID
  *
  * Blocks up to CLONE_SET_TIMEOUT_MS. Board config changes only if
@@ -2624,13 +2684,14 @@ int USBSID_Class::LIBUSB_ReadIn(unsigned char *buff, size_t len, int *actual_len
  * room for one more 64 byte packet on every interface: the zero length
  * packet after an exact multiple of 64 bytes ends this transfer
  * (CDC: 128 byte request for a 64 byte reply)
- * Drains a late reply with LIBUSB_DrainIn() on timeout or error
+ * Drains a late reply with LIBUSB_DrainIn() on timeout or error when drain is set
  *
  * @param buff destination, receives at most want bytes
  * @param want number of bytes wanted
  * @param timeout_ms transfer timeout in milliseconds
+ * @param drain drop a late reply on timeout or error, false keeps it readable
  */
-int USBSID_Class::LIBUSB_ReadReply(unsigned char *buff, size_t want, int timeout_ms)
+int USBSID_Class::LIBUSB_ReadReply(unsigned char *buff, size_t want, int timeout_ms, bool drain)
 {
   if (devh == NULL || buff == NULL || want == 0) return -1;
   const size_t mps = 64;  /* Full speed bulk max packet size */
@@ -2656,7 +2717,7 @@ int USBSID_Class::LIBUSB_ReadReply(unsigned char *buff, size_t want, int timeout
   if (ret < 0) {
     USBERR(stderr, "[USBSID] Error reading reply of %d bytes: %d, %s: %s\n",
       (int)want, ret, libusb_error_name(ret), libusb_strerror((enum libusb_error)ret));
-    if (!device_lost) LIBUSB_DrainIn();  /* drop a late reply */
+    if (!device_lost && drain) LIBUSB_DrainIn();  /* drop a late reply */
     return -1;
   }
   if (got > (int)want) got = (int)want;
