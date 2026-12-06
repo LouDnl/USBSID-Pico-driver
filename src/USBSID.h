@@ -37,8 +37,21 @@
  *                      US_FEATURES bit 6), define for all files that include
  *                      driver headers
  *   USE_VENDOR_ITF     Use vendor interface for CDC (always on for macOS)
+ *   USBSID_OUT_PACKETS 64 byte packets one threaded OUT transfer carries at most,
+ *                      default 8 on Android, 1 elsewhere. More than 1 raises
+ *                      throughput on hosts with slow transfer round trips, with a
+ *                      finite transfer timeout (macOS) long write delays can
+ *                      exceed it
  *   USBSID_DEBUG       Debug output
  */
+
+#ifndef USBSID_OUT_PACKETS
+  #ifdef __ANDROID__
+    #define USBSID_OUT_PACKETS 8
+  #else
+    #define USBSID_OUT_PACKETS 1
+  #endif
+#endif
 
 #ifdef __APPLE__
 #undef HAVE_ALIGNED_ALLOC
@@ -154,6 +167,7 @@ namespace USBSID_NS
     LEN_IN_XFER    = 128, /* reply packet plus room for the zero length packet that follows it */
 #endif
     LEN_OUT_BUFFER = 64,
+    OUT_PACKETS    = USBSID_OUT_PACKETS,  /* most packets per threaded OUT transfer */
   };
 
   /* Protocol constants: command bytes, config sub commands, config item ids,
@@ -379,7 +393,7 @@ namespace USBSID_NS
         int64_t audio_ns = 0, min_lead = INT64_MAX, lead_cur = 0, gap_cur = 0;
         int64_t cycles_cur = 0, max_gap = 0, max_lat = 0, decreases = 0;
         int writes_cur = 0;
-        uint64_t packets = 0, completed = 0, writes = 0;
+        uint64_t packets = 0, completed = 0, writes = 0, chunks = 0;
         uint64_t gap_hist[9] = {0}, lat_hist[9] = {0};
         struct Row { int64_t t_submit_ns, lat_ns, gap_ns; int64_t cycles, lead_ns; int writes; };
         std::vector<Row> rows;
