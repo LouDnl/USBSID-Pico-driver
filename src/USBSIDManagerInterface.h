@@ -134,6 +134,14 @@ extern "C" {
   bool getlogicalslot_USBSIDMgr(USBSIDmgr, int logical_sid, USBSIDlogicalslot *out);
 
   /**
+   * @brief Socket that holds a logical SID: 1 or 2, a mirrored SID returns its first socket
+   * Returns 0 if the board has no socket config, -1 if logical_sid is out of range
+   *
+   * @param logical_sid 0 .. totalsids_USBSIDMgr() - 1
+   */
+  int getslotsocket_USBSIDMgr(USBSIDmgr, int logical_sid);
+
+  /**
    * @brief Borrow an opened board as a USBSIDitf for USBSIDInterface.h calls, returns board handle, NULL if board is out of range
    *
    * Owned by the manager, do not pass it to close_USBSID(), invalid after

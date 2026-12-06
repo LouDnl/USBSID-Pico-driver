@@ -573,6 +573,7 @@ struct LogicalSlot {
   int board_index;
   int local_slot;           // SID number on its board, 0 based
   int sid_type;             // 0 unknown, 1 N/A, 2 MOS8580, 3 MOS6581, 4 FMopl
+  int socket;               // 1 or 2, first socket for a mirrored SID, 0 unknown
 };
 ```
 
@@ -591,6 +592,7 @@ Includes `USBSIDInterface.h`. Handle type `USBSIDmgr` (`void *`). Board enumerat
 | `int totalsids_USBSIDMgr(mgr)`, `int boardcount_USBSIDMgr(mgr)` | Counts |
 | `bool getboardinfo_USBSIDMgr(mgr, int board, USBSIDboardinfo *out)` | Copy board info. `false` out of range |
 | `bool getlogicalslot_USBSIDMgr(mgr, int logical_sid, USBSIDlogicalslot *out)` | Copy mapping. `false` out of range |
+| `int getslotsocket_USBSIDMgr(mgr, int logical_sid)` | Socket of a logical SID: `1` or `2`, first socket for a mirrored SID, `0` without socket config, `-1` out of range |
 | `int getfirmwareversionint_USBSIDMgr(mgr, int board)` | `-1` if unknown or out of range |
 | `int getstereo_USBSIDMgr(mgr, int board)`, `void setstereoall_USBSIDMgr(mgr, int state)` | Audio switch |
 | `bool refreshboardinfo_USBSIDMgr(mgr, int board)` | `RefreshBoardInfo` |

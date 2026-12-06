@@ -166,6 +166,7 @@ int main(void)
   check(!getboardinfo_USBSIDMgr(mgr, 0, &board), "mgr boardinfo");
   check(getfirmwareversionint_USBSIDMgr(mgr, 0) == -1, "mgr firmwareversionint out of range");
   check(!getlogicalslot_USBSIDMgr(mgr, 0, &slot), "mgr logicalslot");
+  check(getslotsocket_USBSIDMgr(mgr, 0) == -1, "mgr slotsocket");
   check(board_USBSIDMgr(NULL, 0) == NULL, "mgr board NULL");
   check(board_USBSIDMgr(mgr, 0) == NULL, "mgr board out of range");
   check(board_USBSIDMgr(mgr, -1) == NULL, "mgr board negative");

@@ -126,6 +126,12 @@ extern "C"
     out->sid_type = map[logical_sid].sid_type;
     return true;
   };
+  int getslotsocket_USBSIDMgr(USBSIDmgr m, int logical_sid){
+    if( m == NULL ) return -1;
+    const std::vector<USBSID_Manager::LogicalSlot> &map = ((USBSID_Manager*) m)->LogicalMap();
+    if( logical_sid < 0 || (size_t)logical_sid >= map.size() ) return -1;
+    return map[logical_sid].socket;
+  };
   USBSIDitf board_USBSIDMgr(USBSIDmgr m, int board){
     if( m == NULL ) return NULL;
     return (USBSIDitf) ((USBSID_Manager*) m)->Board(board);
