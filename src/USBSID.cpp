@@ -2252,7 +2252,7 @@ void USBSID_Class::USBSID_SendThreadBuffer(void)
       struct timeval tv = {0, 100000};  // 100 ms
       libusb_handle_events_timeout_completed(ctx, &tv, NULL);
 #ifdef USE_VENDOR_ITF
-      tv = {0, 500};  // 0.5 ms
+      tv = {0, 0};  // drain pending events without blocking, libusb rounds below 1 ms up
       libusb_handle_events_timeout_completed(ctx, &tv, NULL);
 #endif
     }
