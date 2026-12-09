@@ -46,6 +46,7 @@ import static org.testng.Assert.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.Test;
@@ -73,8 +74,40 @@ public class DriverLogicTest
   {
     if (driver != null) driver.USBSID_stopthread();
     driver = null;
+    USBSIDDevice.discardOut(1);
+    USBSIDDevice.us_testCompletion = null;
     USBSIDDevice.us_testSink = null;
+    USBSIDDevice.setMaxInflightMs(USBSIDDevice.DEFAULT_MAX_INFLIGHT_MS);
     USBSIDDevice.resetLinkState();
+  }
+
+  /* Hold test sink packets in flight until released */
+  private AtomicBoolean holdInflight()
+  {
+    final AtomicBoolean released = new AtomicBoolean(false);
+    USBSIDDevice.us_testCompletion = packet -> released::get;
+    return released;
+  }
+
+  /* Wait until sent packet count stays unchanged for 50 ms */
+  private int settledSent() throws InterruptedException
+  {
+    int last = -1;
+    final long deadline = System.nanoTime() + 2000000000L;
+    while (System.nanoTime() < deadline) {
+      final int now = sent.size();
+      if (now == last) return now;
+      last = now;
+      Thread.sleep(50);
+    }
+    return sent.size();
+  }
+
+  private static void queueCycles(USBSID usbsid, int first, int count, int cycles)
+  {
+    for (int i = first; i < first + count; i++) {
+      usbsid.USBSID_writeclkdbuffer((byte)(i & 0x1F), (byte)i, (short)cycles);
+    }
   }
 
   private static void queue(USBSID usbsid, int first, int count)
@@ -94,6 +127,14 @@ public class DriverLogicTest
       assertTrue(bytes >= 4 && bytes <= 60 && (bytes % 4) == 0);
       for (int i = 1; i <= bytes; i += 4) values.add(packet[i + 1] & 0xFF);
     }
+    return values;
+  }
+
+  /* Data bytes of count writes, wrapping at 256 */
+  private static List<Integer> byteSequence(int count)
+  {
+    final List<Integer> values = new ArrayList<Integer>();
+    for (int i = 0; i < count; i++) values.add(i & 0xFF);
     return values;
   }
 
@@ -149,6 +190,106 @@ public class DriverLogicTest
     queue(usbsid, 0, 20);
     assertTrue(usbsid.USBSID_flushring());
     assertEquals(values(), sequence(20));
+  }
+
+  @Test
+  public void packetCyclesSumsWriteDelays()
+  {
+    assertEquals(USBSIDDevice.packetCycles(new byte[]{(byte)0x88, 0, 0, 0x01, 0x00, 1, 1, (byte)0xFF, (byte)0xFF}),
+      0x100 + 0xFFFF);
+    assertEquals(USBSIDDevice.packetCycles(new byte[]{(byte)0x84, 0, 0, 0, 10, 1, 1, 1, 1}), 10);
+    assertEquals(USBSIDDevice.packetCycles(new byte[]{(byte)0xCE, 1, 0}), 0);
+    assertEquals(USBSIDDevice.packetCycles(new byte[0]), 0);
+    assertEquals(USBSIDDevice.packetCycles(null), 0);
+  }
+
+  @Test
+  public void inflightLimitBlocksDriverThread() throws InterruptedException
+  {
+    final USBSID usbsid = start();
+    final AtomicBoolean released = holdInflight();
+    /* 15 writes x 100 cycles = 1500 cycles per packet, 30 ms = 20 packets */
+    queueCycles(usbsid, 0, 600, 100);
+    usbsid.USBSID_setflush();
+    assertEquals(settledSent(), 20);
+    assertEquals(USBSIDDevice.inflightCount(), 20);
+    assertTrue(usbsid.USBSID_ringfree() < 8191);  /* Backpressure shows in ring */
+    released.set(true);
+    assertTrue(usbsid.USBSID_flushring());
+    assertEquals(values(), byteSequence(600));
+    assertEquals(USBSIDDevice.inflightCount(), 0);
+  }
+
+  @Test
+  public void inflightLimitKeepsMinimumPackets() throws InterruptedException
+  {
+    final USBSID usbsid = start();
+    holdInflight();
+    USBSIDDevice.setMaxInflightMs(0);
+    queueCycles(usbsid, 0, 150, 100);
+    usbsid.USBSID_setflush();
+    assertEquals(settledSent(), USBSIDDevice.MIN_INFLIGHT_PACKETS);
+  }
+
+  @Test
+  public void flushringTimesOutOnStuckUsb() throws InterruptedException
+  {
+    final USBSID usbsid = start();
+    holdInflight();
+    queueCycles(usbsid, 0, 600, 100);
+    final long start = System.nanoTime();
+    assertFalse(usbsid.USBSID_flushring(50));
+    assertTrue(System.nanoTime() - start < 1000000000L);
+  }
+
+  @Test
+  public void discardDropsRingAndInflight() throws InterruptedException
+  {
+    final USBSID usbsid = start();
+    final AtomicBoolean released = holdInflight();
+    queueCycles(usbsid, 0, 600, 100);
+    usbsid.USBSID_setflush();
+    assertEquals(settledSent(), 20);
+    final long start = System.nanoTime();
+    assertTrue(usbsid.USBSID_discard(100));
+    assertTrue(System.nanoTime() - start < 100000000L);
+    assertEquals(usbsid.USBSID_ringfree(), 8191);
+    assertEquals(USBSIDDevice.inflightCount(), 0);
+    assertEquals(settledSent(), 20);  /* No stale write after discard */
+    released.set(true);
+    sent.clear();
+    queue(usbsid, 0, 40);
+    assertTrue(usbsid.USBSID_flushring());
+    assertEquals(values(), sequence(40));
+  }
+
+  @Test
+  public void discardWithoutThreadResetsInPlace() throws InterruptedException
+  {
+    final USBSID usbsid = start();
+    usbsid.USBSID_stopthread();
+    queue(usbsid, 0, 3);
+    assertTrue(usbsid.USBSID_discard(10));
+    assertFalse(new USBSID().USBSID_discard(10));  /* Not initialised */
+  }
+
+  @Test
+  public void resetringbufferSendsNoStaleWrites() throws InterruptedException
+  {
+    final USBSID usbsid = start();
+    for (int round = 0; round < 200; round++) {
+      queue(usbsid, 0, 7);  /* Ring index ends off zero */
+      assertTrue(usbsid.USBSID_flushring());
+      sent.clear();
+      usbsid.USBSID_resetringbuffer();
+      assertEquals(usbsid.USBSID_ringfree(), 8191);
+      assertTrue(sent.isEmpty());
+    }
+    queue(usbsid, 0, 3);  /* Below diff size: stays queued */
+    usbsid.USBSID_resetringbuffer();
+    assertTrue(usbsid.USBSID_flushring());
+    assertTrue(sent.isEmpty());
+    assertEquals(usbsid.USBSID_ringfree(), 8191);
   }
 
   @Test
