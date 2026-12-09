@@ -1,8 +1,10 @@
 name: C/C++ driver release
 
 # Tag v<version> (e.g. v1.0.0) releases the C/C++ driver: source archives
-# of src/ and libusbsiddrv-vice/ (src sources plus VICE build files),
-# published only after every platform build in build-native.yml passes.
+# of src/ and libusbsiddrv-vice/ (src sources plus VICE build files) and
+# prebuilt shared libraries (Linux, macOS, Windows, built by
+# test/ci/build_shared.sh), published only after every platform build in
+# build-native.yml passes.
 # The Java driver has its own tags and workflow, see release-java.yml.
 
 on:
@@ -19,10 +21,77 @@ jobs:
     name: Build
     uses: ./.github/workflows/build-native.yml
 
+  shared:
+    name: Shared library ${{ matrix.platform.name }}
+    runs-on: ${{ matrix.platform.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { name: linux-x86_64,   os: ubuntu-latest,    shell: bash }
+          - { name: linux-aarch64,  os: ubuntu-24.04-arm, shell: bash }
+          - { name: macos-arm64,    os: macos-15,         shell: bash }
+          - { name: macos-x86_64,   os: macos-15-intel,   shell: bash }
+          - { name: windows-x86_64, os: windows-2022,     shell: 'msys2 {0}' }
+    defaults:
+      run:
+        shell: ${{ matrix.platform.shell }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Version from tag
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::Run from a tag, not branch '$GITHUB_REF_NAME'"
+            exit 1
+          fi
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y build-essential pkg-config libusb-1.0-0-dev
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install libusb pkgconf
+
+      - name: Set up MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          release: false
+          install: zip
+          pacboy: >-
+            toolchain:p
+            libusb:p
+            pkgconf:p
+
+      - name: Build shared library
+        run: bash test/ci/build_shared.sh "${{ steps.version.outputs.version }}" dist
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v6
+        with:
+          name: lib-${{ matrix.platform.name }}
+          path: |
+            dist/USBSID-Pico-driver-lib-*.tar.gz
+            dist/USBSID-Pico-driver-lib-*.zip
+          if-no-files-found: error
+
   release:
     name: Create release
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, shared]
     permissions:
       contents: write
     steps:
@@ -46,6 +115,19 @@ jobs:
       - name: Package source archives
         run: bash test/ci/package.sh native "${{ steps.version.outputs.version }}" release
 
+      - name: Download shared library archives
+        uses: actions/download-artifact@v7
+        with:
+          path: release
+          pattern: lib-*
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd release
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Generate release notes
         env:
           TAG: ${{ steps.version.outputs.tag }}
@@ -57,6 +139,7 @@ jobs:
             echo
             echo "- \`USBSID-Pico-driver-src-*\`: \`src/\`, C++ driver, C interface and multiboard manager"
             echo "- \`USBSID-Pico-driver-vice-*\`: \`src/\` sources with the VICE build files from \`libusbsiddrv-vice/\`"
+            echo "- \`USBSID-Pico-driver-lib-<platform>-*\`: prebuilt shared library with headers and pkg-config file (Linux, macOS), platforms linux-x86_64, linux-aarch64, macos-arm64, macos-x86_64, windows-x86_64 (DLL, import library, bundled libusb)"
             echo
             echo "**Commits in this release:**"
             if [ -n "$PREV" ]; then
