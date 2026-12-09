@@ -11,7 +11,8 @@
 #           `mvn package` in java/usbsid-usb-driver-library-java
 #
 # <version> is the tag without its prefix: 1.0.0 for v1.0.0, 1.2 for
-# java-v1.2. For java it must equal the <version> in pom.xml.
+# java-v1.2. For java it must equal the <version> in pom.xml, or be the word
+# "pom" to take the version from pom.xml (tagged builds, whose tag is a date).
 # Writes SHA256SUMS next to the staged files. Existing files in <out_dir>
 # with the same names are replaced, nothing else there is touched.
 
@@ -66,13 +67,16 @@ case "$KIND" in
   java)
     JDIR="$ROOT/java/usbsid-usb-driver-library-java"
     ARTIFACT="usbsid-usb-driver-library-java"
-    JAR="$JDIR/target/$ARTIFACT-$VERSION.jar"
     POM="$JDIR/dependency-reduced-pom.xml"
     # Project <version>: first <version> after the project's own <artifactId>
     POM_VERSION="$(awk -v a="<artifactId>$ARTIFACT</artifactId>" '
       index($0, a) { found = 1; next }
       found && /<version>/ { gsub(/.*<version>|<\/version>.*/, ""); print; exit }
     ' "$JDIR/pom.xml")"
+    if [ "$VERSION" = "pom" ]; then
+      VERSION="$POM_VERSION"
+    fi
+    JAR="$JDIR/target/$ARTIFACT-$VERSION.jar"
     if [ "$POM_VERSION" != "$VERSION" ]; then
       echo "ERROR: version '$VERSION' does not match pom.xml version '$POM_VERSION'" >&2
       exit 1
