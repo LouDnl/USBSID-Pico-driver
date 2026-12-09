@@ -48,13 +48,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.text.MessageFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.logging.Logger;
@@ -143,8 +146,42 @@ public class USBSIDDevice {
   /** Wait for the request lock beyond a reply timeout, in ms. */
   private static final int LOCK_SLACK_MS = 10000;
 
+  /** Wait for a command packet to leave, javax.usb path, in ms. */
+  private static final int CMD_TIMEOUT_MS = 2000;
+  /** System property: board play time of OUT packets in flight, in ms. */
+  public static final String MAX_INFLIGHT_PROPERTY = "usbsid.maxinflight";
+  /** Default of MAX_INFLIGHT_PROPERTY, in ms. */
+  static final int DEFAULT_MAX_INFLIGHT_MS = 30;
+  /** Packets in flight allowed regardless of their play time. */
+  static final int MIN_INFLIGHT_PACKETS = 2;
+  /** Packets in flight never exceeded, for packets of near zero play time. */
+  static final int MAX_INFLIGHT_PACKETS = 256;
+  /** SID clock cycles per ms, PAL and NTSC within 3 %. */
+  private static final int CYCLES_PER_MS = 1000;
+  /** Poll interval of an OUT slot wait, in ns. */
+  private static final long SLOT_POLL_NS = 20000L;
+
   /* One request and reply pair at a time */
   private static final ReentrantLock us_requestLock = new ReentrantLock();
+  /* One OUT submit or abort at a time, guards us_inflight */
+  private static final ReentrantLock us_submitLock = new ReentrantLock();
+
+  /* Asynchronous OUT packets not completed yet, oldest first */
+  private static final class InFlight
+  {
+    final BooleanSupplier done;
+    final long cycles;
+
+    InFlight(BooleanSupplier done, long cycles)
+    {
+      this.done = done;
+      this.cycles = cycles;
+    }
+  }
+  private static final ArrayDeque<InFlight> us_inflight = new ArrayDeque<InFlight>();
+  private static long us_inflightCycles = 0;
+  private static volatile long us_maxInflightCycles =
+    (long)Math.max(0, Integer.getInteger(MAX_INFLIGHT_PROPERTY, DEFAULT_MAX_INFLIGHT_MS)) * CYCLES_PER_MS;
   private static volatile boolean us_deviceLost = false;
   /* libusb error code of last failed open, 0 without one */
   private static volatile int us_openError = 0;
@@ -153,6 +190,8 @@ public class USBSIDDevice {
 
   /* Replaces the USB OUT path when set, for tests without a board */
   static volatile Predicate<byte[]> us_testSink = null;
+  /* Completion of a test sink packet, untracked when null */
+  static volatile Function<byte[], BooleanSupplier> us_testCompletion = null;
 
   /* Board to open: serial wins over index, empty and -1 select first match */
   static volatile String us_targetSerial = "";
@@ -279,6 +318,7 @@ public class USBSIDDevice {
       ep_out = iface.getUsbEndpoint(US_EPOUT);
       pipe_out = ep_out.getUsbPipe();
       lastOutIrp = null;
+      clearInflight();
       pipe_out.addUsbPipeListener(outListener);
       pipe_out.open();
       ep_in = iface.getUsbEndpoint(US_EPIN);
@@ -493,24 +533,89 @@ public class USBSIDDevice {
     private static boolean asyncWriteX(byte[] buffer)
       throws UsbException
     {
+      us_submitLock.lock();
       try {
-        lastOutIrp = pipe_out.asyncSubmit(buffer);
+        final UsbIrp irp = pipe_out.asyncSubmit(buffer);
+        lastOutIrp = irp;
+        trackInflight(irp::isComplete, packetCycles(buffer));
         return true;
       } catch (UsbDisconnectedException UDE) {
         logger.info("[USBSID] was already disconnected");
         noteDeviceGone();
+      } finally {
+        us_submitLock.unlock();
       }
       return false;
+    }
+
+    /* Submit under submit lock, null when lock stays busy */
+    private static UsbIrp submitX(byte[] buffer, int timeout_ms)
+      throws UsbException
+    {
+      try {
+        if (!us_submitLock.tryLock(timeout_ms, TimeUnit.MILLISECONDS)) {
+          logger.warning("[USBSID] OUT pipe busy for " + timeout_ms + " ms, packet skipped");
+          noteOutError(false);
+          return null;
+        }
+      } catch (InterruptedException IE) {
+        Thread.currentThread().interrupt();
+        return null;
+      }
+      try {
+        return pipe_out.asyncSubmit(buffer);
+      } finally {
+        us_submitLock.unlock();
+      }
+    }
+
+    /* Submit and wait for completion, false on lock or completion timeout */
+    private static boolean submitAndAwaitX(byte[] buffer, int timeout_ms)
+      throws UsbException
+    {
+      final UsbIrp irp = submitX(buffer, timeout_ms);
+      if (irp == null) return false;
+      awaitIrp(irp, timeout_ms);
+      if (!irp.isComplete()) {
+        logger.warning("[USBSID] OUT packet not sent within " + timeout_ms + " ms");
+        noteOutError(false);
+        return false;
+      }
+      if (irp.isUsbException()) throw irp.getUsbException();
+      return true;
     }
 
     private static void syncWriteX(byte[] buffer)
       throws UsbException
     {
       try {
-        pipe_out.syncSubmit(buffer);
+        submitAndAwaitX(buffer, CMD_TIMEOUT_MS);
       } catch (UsbDisconnectedException UDE) {
         logger.info("[USBSID] was already disconnected");
         noteDeviceGone();
+      }
+    }
+
+    /* Drop queued OUT packets, wait for one on wire, false on timeout */
+    private static boolean discardX(int timeout_ms)
+    {
+      try {
+        if (!us_submitLock.tryLock(timeout_ms, TimeUnit.MILLISECONDS)) return false;
+      } catch (InterruptedException IE) {
+        Thread.currentThread().interrupt();
+        return false;
+      }
+      try {
+        if (pipe_out != null && us_isOpen) pipe_out.abortAllSubmissions();
+        return true;
+      } catch (RuntimeException E) {
+        logger.warning("[USBSID] Aborting OUT packets failed: " + E);
+        return false;
+      } finally {
+        /* Aborted IRPs never complete */
+        lastOutIrp = null;
+        clearInflight();
+        us_submitLock.unlock();
       }
     }
 
@@ -540,7 +645,7 @@ public class USBSIDDevice {
       /* Beats me why this is, but hey it works ;) */
       byte[] data = new byte[len * 2]; /* double the read length for 2nd URB package */
       try {
-        pipe_out.syncSubmit(buffer);
+        if (!submitAndAwaitX(buffer, Math.min(timeout_ms, CMD_TIMEOUT_MS))) return null;
         final UsbIrp irp = pipe_in.asyncSubmit(data);
         awaitIrp(irp, timeout_ms);
         /* A bulk IN transfer retries until aborted */
@@ -955,6 +1060,16 @@ public class USBSIDDevice {
     {
       synchronized (out_lock) {
         return waitPendingL(timeout_ms) && out_ok;
+      }
+    }
+
+    /* Cancel a pending OUT transfer, false when it stays pending */
+    private static boolean discardL(int timeout_ms)
+    {
+      synchronized (out_lock) {
+        if (transfer_out == null || !out_pending) return true;
+        LibUsb.cancelTransfer(transfer_out);  /* Fails when completed meanwhile */
+        return waitPendingL(timeout_ms);
       }
     }
 
@@ -1475,7 +1590,12 @@ public class USBSIDDevice {
   private static boolean writeOut(byte[] buffer)
   {
     final Predicate<byte[]> sink = us_testSink;
-    if (sink != null) return sink.test(buffer);
+    if (sink != null) {
+      if (!sink.test(buffer)) return false;
+      final Function<byte[], BooleanSupplier> completion = us_testCompletion;
+      if (completion != null) trackInflight(completion.apply(buffer), packetCycles(buffer));
+      return true;
+    }
     if (us_isUSBX) {
       try {
         return USBX.asyncWriteX(buffer);
@@ -1503,6 +1623,119 @@ public class USBSIDDevice {
     if (us_isUSBX) return USBX.awaitOutX(timeout_ms);
     if (us_isLIBUSB) return USBL.awaitOutL(timeout_ms);
     return false;
+  }
+
+  /**
+   * Sum cycle delays of a cycled write packet: board play time of it.
+   *
+   * @param packet OUT packet, header byte first
+   * @return SID clock cycles, 0 for other packet types
+   */
+  static long packetCycles(byte[] packet)
+  {
+    if (packet == null || packet.length < 1) return 0;
+    if (((packet[0] & 0xFF) >> 6) != Cmd.CYCLED_WRITE.get()) return 0;
+    final int end = Math.min(1 + (packet[0] & 0x3F), packet.length);
+    long cycles = 0;
+    for (int i = 1; i + 3 < end; i += 4) {
+      cycles += ((packet[i + 2] & 0xFF) << 8) | (packet[i + 3] & 0xFF);
+    }
+    return cycles;
+  }
+
+  /* Set OUT play time limit in flight, in ms, 0 allows MIN_INFLIGHT_PACKETS */
+  static void setMaxInflightMs(int ms)
+  {
+    us_maxInflightCycles = (long)Math.max(0, ms) * CYCLES_PER_MS;
+  }
+
+  private static void trackInflight(BooleanSupplier done, long cycles)
+  {
+    us_submitLock.lock();
+    try {
+      us_inflight.addLast(new InFlight(done, cycles));
+      us_inflightCycles += cycles;
+    } finally {
+      us_submitLock.unlock();
+    }
+  }
+
+  private static void clearInflight()
+  {
+    us_submitLock.lock();
+    try {
+      us_inflight.clear();
+      us_inflightCycles = 0;
+    } finally {
+      us_submitLock.unlock();
+    }
+  }
+
+  /* Drop completed packets, oldest first, return true when one more fits */
+  private static boolean inflightRoom()
+  {
+    us_submitLock.lock();
+    try {
+      InFlight head;
+      while ((head = us_inflight.peekFirst()) != null && head.done.getAsBoolean()) {
+        us_inflight.removeFirst();
+        us_inflightCycles -= head.cycles;
+      }
+      final int count = us_inflight.size();
+      return count < MIN_INFLIGHT_PACKETS
+        || (count < MAX_INFLIGHT_PACKETS && us_inflightCycles < us_maxInflightCycles);
+    } finally {
+      us_submitLock.unlock();
+    }
+  }
+
+  /** @return asynchronous OUT packets not completed yet */
+  static int inflightCount()
+  {
+    inflightRoom();
+    us_submitLock.lock();
+    try {
+      return us_inflight.size();
+    } finally {
+      us_submitLock.unlock();
+    }
+  }
+
+  /**
+   * Wait until one more OUT packet fits in flight limit. Return at once
+   * on a lost device.
+   *
+   * @param cancel polled while waiting, true stops waiting
+   * @return true when a packet may be sent, false when cancelled
+   */
+  static boolean waitOutSlot(BooleanSupplier cancel)
+  {
+    while (!isDeviceLost() && !inflightRoom()) {
+      if (cancel.getAsBoolean()) return false;
+      LockSupport.parkNanos(SLOT_POLL_NS);
+    }
+    return true;
+  }
+
+  /**
+   * Drop OUT packets queued for transfer. A packet on wire completes.
+   *
+   * @param timeout_ms wait for submit lock and a pending transfer, in ms
+   * @return true when nothing is left in flight, false on timeout or failure
+   */
+  static boolean discardOut(int timeout_ms)
+  {
+    if (us_testSink != null) {
+      clearInflight();
+      return true;
+    }
+    if (!us_isOpen) {
+      clearInflight();
+      return true;
+    }
+    if (us_isUSBX) return USBX.discardX(timeout_ms);
+    if (us_isLIBUSB) return USBL.discardL(timeout_ms);
+    return true;
   }
 
   public static void syncWrite(byte[] buffer)

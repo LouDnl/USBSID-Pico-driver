@@ -94,6 +94,10 @@ public interface IUSBSID {
 
   default boolean USBSID_flushring() { return false; }
 
+  default boolean USBSID_flushring(int timeout_ms) { return USBSID_flushring(); }
+
+  default boolean USBSID_discard(int timeout_ms) { return false; }
+
   default int USBSID_ringfree() { return 0; }
 
   default boolean USBSID_isdevicelost() { return false; }

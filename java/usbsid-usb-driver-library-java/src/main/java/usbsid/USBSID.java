@@ -45,8 +45,10 @@ import java.text.MessageFormat;
 // import java.io.ByteArrayOutputStream;
 // import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 import java.util.logging.Logger;
 
 import usbsid.Config.CLK;
@@ -93,6 +95,21 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
   /* Drain tickets: callers raise drain_requested, the driver thread reports drain_done */
   private final AtomicLong drain_requested = new AtomicLong();
   private volatile long drain_done = 0;
+  /* Ring reset tickets: drop queued writes, keep USB packets in flight */
+  private final AtomicLong reset_requested = new AtomicLong();
+  private volatile long reset_done = 0;
+  /* Discard tickets: drop queued writes and USB packets in flight */
+  private final AtomicLong discard_requested = new AtomicLong();
+  private volatile long discard_done = 0;
+  /* Ring write position at latest reset or discard request */
+  private volatile int drop_upto = 0;
+  /* Count of ring drops done by driver thread */
+  private volatile long drop_count = 0;
+  /* Result of latest USB discard by driver thread */
+  private volatile boolean drop_usb_ok = true;
+
+  /** Wait for driver thread to reset ring, in ms. */
+  private static final int RESET_TIMEOUT_MS = 100;
 
   /** Reply wait of a SID register read in ms, libusb path only. */
   private static final int READ_TIMEOUT_MS = 1000;
@@ -139,10 +156,17 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     try {
       logger.info("[USBSID] Thread started");
       while (run_thread) {
+        final long discard = discard_requested.get();
+        final long reset = reset_requested.get();
+        if (discard != discard_done || reset != reset_done) {
+          USBSID_dropring(discard != discard_done);
+          reset_done = reset;
+          discard_done = discard;
+        }
         final long ticket = drain_requested.get();
         if (ticket != drain_done) {
           USBSID_drainbuffer();
-          drain_done = ticket;
+          if (!dropPending()) drain_done = ticket;  /* Else drop reports it */
         }
         if (flush_buffer) {
           USBSID_flushbuffer();
@@ -158,6 +182,29 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
       logger.severe("[USBSID] Unhandled exception occured: " + E);
       E.printStackTrace();
     }
+  }
+
+  /* True while a ring reset or discard waits for driver thread */
+  private boolean dropPending()
+  {
+    return reset_requested.get() != reset_done || discard_requested.get() != discard_done;
+  }
+
+  /* Drop writes queued up to drop_upto, optionally USB packets in flight */
+  private void USBSID_dropring(boolean usb)
+  { /* Only call this from the Thread loop! */
+    final int upto = drop_upto;
+    final int skip = (upto - ring_read + ring_buffer.length) % ring_buffer.length;
+    if (skip <= diff()) ring_read = upto;  /* Consumer side store only */
+    buffer_pos = 1;
+    Arrays.fill(thread_buffer, (byte)0);
+    flush_buffer = false;
+    if (usb) {
+      drop_usb_ok = discardOut(RESET_TIMEOUT_MS);
+      if (!drop_usb_ok) logger.warning("[USBSID] USB packets in flight not discarded");
+    }
+    drain_done = drain_requested.get();  /* Nothing left to drain */
+    drop_count++;
   }
 
   /* Move one write of 4 bytes from the ring into a packet */
@@ -189,14 +236,14 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
   { /* Only call this from the Thread loop! */
     /* Send writes queued at entry, later writes do not extend the drain */
     int waiting = diff();
-    while (waiting >= rec) {
+    while (waiting >= rec && !dropPending()) {
       USBSID_popwrite();
       waiting -= rec;
       if ((buffer_pos + rec) > cap) {
         USBSID_sendbuffer();
       }
     }
-    if (buffer_pos > 1) {
+    if (buffer_pos > 1 && !dropPending()) {
       USBSID_sendbuffer();
     }
   }
@@ -206,17 +253,27 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     thread_buffer[0] = (byte)((Cmd.CYCLED_WRITE.get() << 6) | (buffer_pos - 1));
     buffer_pos = 1;
     final byte[] out_buffer = thread_buffer.clone();
-    tryAsyncWrite(out_buffer);  /* Failures count towards isDeviceLost() */
     Arrays.fill(thread_buffer, (byte)0);
+    /* Block on full USB queue: backpressure reaches ring and ringfree */
+    if (!waitOutSlot(slot_cancel)) return;  /* Dropped by stop, reset or discard */
+    tryAsyncWrite(out_buffer);  /* Failures count towards isDeviceLost() */
   }
+
+  /* Stop an OUT slot wait of driver thread */
+  private final BooleanSupplier slot_cancel = () -> !run_thread || dropPending();
 
   /* Ask the driver thread to send every queued write, wait until it did */
   private boolean USBSID_drainring()
   {
+    return USBSID_drainring(System.nanoTime() + DRAIN_TIMEOUT_NS);
+  }
+
+  /* Like USBSID_drainring(), wait until a System.nanoTime() deadline */
+  private boolean USBSID_drainring(long deadline)
+  {
     final Thread thread = USBSID_Thread;
     if (!run_thread || thread == null) return true;
     final long ticket = drain_requested.incrementAndGet();
-    final long deadline = System.nanoTime() + DRAIN_TIMEOUT_NS;
     while (drain_done < ticket) {
       if (!thread.isAlive() || System.nanoTime() > deadline) return false;
       LockSupport.parkNanos(20000L);
@@ -244,6 +301,8 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     flush_buffer = false;
     Arrays.fill(thread_buffer, (byte)0);
     drain_done = drain_requested.get();
+    reset_done = reset_requested.get();
+    discard_done = discard_requested.get();
     run_thread = true;
     final Thread thread = new Thread(this::USBSID_threadloop, "USBSID Thread");
     thread.setDaemon(true);
@@ -395,9 +454,78 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
   {
     if (!run_thread) return false;
     final long errors = outErrorCount();
+    final long drops = drop_count;
     if (!USBSID_drainring()) return false;
     if (!awaitWrites(WRITE_TIMEOUT_MS)) return false;
-    return (outErrorCount() == errors) && !isDeviceLost();
+    return (outErrorCount() == errors) && (drop_count == drops) && !isDeviceLost();
+  }
+
+  /**
+   * Like USBSID_flushring() with one time limit for sending and completion.
+   *
+   * @param timeout_ms time limit in ms, 1 or more
+   * @return true when all queued writes are sent, false without a running
+   *         driver thread, on timeout, on a failed transfer, a lost device or
+   *         a reset or discard meanwhile
+   */
+  @Override
+  public boolean USBSID_flushring(int timeout_ms)
+  {
+    if (!run_thread) return false;
+    final long start = System.nanoTime();
+    final long limit = TimeUnit.MILLISECONDS.toNanos(Math.max(1, timeout_ms));
+    final long errors = outErrorCount();
+    final long drops = drop_count;
+    if (!USBSID_drainring(start + limit)) return false;
+    final long left = limit - (System.nanoTime() - start);
+    if (!awaitWrites((int)Math.max(1L, TimeUnit.NANOSECONDS.toMillis(left)))) return false;
+    return (outErrorCount() == errors) && (drop_count == drops) && !isDeviceLost();
+  }
+
+  /**
+   * Drop all writes queued with USBSID_writeclkdbuffer() and all USB packets
+   * waiting for transfer, without playing them. A packet on wire completes.
+   * Driver thread does reset, no stale write is sent afterwards. Writes
+   * queued during this call may be dropped too.
+   *
+   * @param timeout_ms wait for driver thread in ms, 1 or more
+   * @return true when ring and USB queue are empty, false on timeout, a lost
+   *         device or a failed USB abort
+   */
+  @Override
+  public boolean USBSID_discard(int timeout_ms)
+  {
+    if (ring_buffer == null) return false;  /* Not initialised */
+    final Thread thread = USBSID_Thread;
+    if (!run_thread || thread == null || !thread.isAlive()) {
+      /* No consumer: reset in place */
+      ring_read = ring_write;
+      buffer_pos = 1;
+      Arrays.fill(thread_buffer, (byte)0);
+      flush_buffer = false;
+      return discardOut(Math.max(1, timeout_ms)) && !isDeviceLost();
+    }
+    final long drops = drop_count;
+    if (!USBSID_awaitdrop(discard_requested, true, timeout_ms)) return false;
+    return (drop_count != drops) && drop_usb_ok && !isDeviceLost();
+  }
+
+  /* Raise a reset or discard ticket, wait until driver thread did it */
+  private boolean USBSID_awaitdrop(AtomicLong requested, boolean discard, int timeout_ms)
+  {
+    final Thread thread = USBSID_Thread;
+    if (thread == null) return false;
+    drop_upto = ring_write;
+    final long ticket = requested.incrementAndGet();
+    final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(1, timeout_ms));
+    while ((discard ? discard_done : reset_done) < ticket) {
+      if (!thread.isAlive() || System.nanoTime() > deadline) {
+        logger.warning("[USBSID] Driver thread did not reset ring within " + timeout_ms + " ms");
+        return false;
+      }
+      LockSupport.parkNanos(20000L);
+    }
+    return true;
   }
 
   /**
@@ -423,11 +551,23 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     return isDeviceLost();
   }
 
+  /**
+   * Drop all writes queued with USBSID_writeclkdbuffer() and a partly built
+   * packet. USB packets already handed to transfer stay, see
+   * USBSID_discard(). Driver thread does reset, wait up to 100 ms for it;
+   * a later reset still drops only writes queued before this call.
+   */
   @Override
   public void USBSID_resetringbuffer() {
-    ring_read = ring_write = 0;
-    buffer_pos = 1;  /* drop the partly built packet too */
-    flush_buffer = false;
+    final Thread thread = USBSID_Thread;
+    if (!run_thread || thread == null || !thread.isAlive()) {
+      /* No consumer: reset in place */
+      ring_read = ring_write;
+      buffer_pos = 1;  /* drop the partly built packet too */
+      flush_buffer = false;
+      return;
+    }
+    USBSID_awaitdrop(reset_requested, false, RESET_TIMEOUT_MS);
   }
 
   @Override
