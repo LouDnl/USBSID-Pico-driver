@@ -44,6 +44,8 @@ jobs:
 
       - name: Version from tag
         id: version
+        # Runs before MSYS2 is set up, so not the job default shell
+        shell: bash
         run: |
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then
             echo "::error::Run from a tag, not branch '$GITHUB_REF_NAME'"
