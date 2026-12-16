@@ -44,8 +44,8 @@ Driver 1.3.0 adds four static methods in [USBSIDDevice.java](java/usbsid-usb-dri
 Target applies to every following open until changed. Open fails when no board matches. Windows with non-default driver (default: UsbDk): call `setdriver_USBSID()` before `enumerate_USBSID()`.  
 
 # Javascript
-A Javascript driver example around [USBSID-Player](https://github.com/LouDnl/USBSID-Player) can be found in the main repo [examples dir](https://github.com/LouDnl/USBSID-Pico/examples/config-tool-web/uspico).  
-Two older examples with jsSID are in the [Javascript](https://github.com/LouDnl/USBSID-Pico-driver/javascript).  
+A Javascript driver example around [USBSID-Player](https://github.com/LouDnl/USBSID-Player) can be found in the main repo [examples dir](https://github.com/LouDnl/USBSID-Pico/tree/master/examples/config-tool-web/usplayer).  
+Two older examples with jsSID are in the [Javascript](https://github.com/LouDnl/USBSID-Pico-driver/tree/master/javascript).  
 ```shell
 # to run them clone this repository and run `web.py` in the example directory.
 git clone https://github.com/LouDnl/USBSID-Pico-driver
@@ -69,15 +69,19 @@ This driver code (or an adapted/ rewritten variant of it) is used in:
 - [Vice](https://github.com/VICE-Team/svn-mirror/tree/main/vice/src/lib/libusbsiddrv)
 - [libsidplayfp](https://github.com/libsidplayfp/libsidplayfp/tree/master/src/builders/usbsid-builder)
 - [JSidplay2](https://sourceforge.net/p/jsidplay2/git/ci/master/tree/lib/usbsid/)
-- [Denise](https://github.com/LouDnl/denise_usbsid/tree/master/deps/USBSID-Pico)
+- [Denise](https://github.com/piciji/denise/tree/master/deps/USBSID-Pico)
+- [RetroDebugger](https://github.com/slajerek/RetroDebugger/tree/devel/src/Emulators/vice/lib/libusbsiddrv)
+- [SIDFactory II](https://github.com/Chordian/sidfactory2/tree/usbsid-support/SIDFactoryII/source/libraries/usbsid)
 - [Acid64 Pro](https://acid64.com/download)
 - [Phosphor](https://github.com/sandlbn/Phosphor)
   * Uses an in Rust rewritten variant [USBSID-Pico-Rust-driver](https://github.com/sandlbn/USBSID-Pico-Rust-driver)
 - [Deepsid](https://github.com/Chordian/deepsid/tree/master/js/handlers)
 - [USBSID-Player](https://github.com/LouDnl/USBSID-Player)
-- [SidBerry (fork)](https://github.com/LouDnl/SidBerry)
-- [gt2ultra (fork)](https://github.com/LouDnl/GTUltra-USBSID/tree/master/src/driver)
-- [RetroDebugger (fork)](https://github.com/LouDnl/RetroDebugger/tree/master/platform/Linux/src.Linux/usbsid)
-- [emudore embedded (fork of emudore)](https://github.com/LouDnl/emudore-embedded)
-- goattracker2 (fork)
-- sidfactory2 (fork)
+- [SidBerry (fork)](https://github.com/LouDnl/SidBerry_usbsid)
+- [gt2ultra (fork)](https://github.com/LouDnl/GTUltra_usbsid/tree/master/src/driver)
+- [RetroDebugger (fork)](https://github.com/LouDnl/RetroDebugger_usbsid)
+- [emudore embedded (fork of emudore)](https://github.com/LouDnl/emudore_usbsid)
+- [goattracker2 (fork)](https://github.com/LouDnl/goattracker2_usbsid)
+- [C64GrooveGoat (fork)](https://github.com/LouDnl/C64GrooveGoat_usbsid)
+- [ultraSID (fork)](https://github.com/LouDnl/ultraSID_usbsid)
+- [SIDwire (fork)](https://github.com/LouDnl/sidwire_usbsid)
