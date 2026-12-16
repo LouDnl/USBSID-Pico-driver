@@ -55,10 +55,15 @@
 !java/usbsid-usb-driver-library-java/resources/logging.properties
 !java/usbsid-usb-driver-library-java/target/
 !javascript
-!javascript/webusb-jsSID
-!javascript/webusb-jsSID/*
-!javascript/webusb-jsSID-worker_driver
-!javascript/webusb-jsSID-worker_driver/*
+!javascript/deprecated
+!javascript/deprecated/webusb-jsSID
+!javascript/deprecated/webusb-jsSID/*
+!javascript/deprecated/webusb-jsSID-worker_driver
+!javascript/deprecated/webusb-jsSID-worker_driver/*
+!javascript/deprecated/webusb-jsSID
+!javascript/deprecated/webusb-jsSID/*
+!javascript/deprecated/webusb-jsSID-worker_driver
+!javascript/deprecated/webusb-jsSID-worker_driver/*
 !libusbsiddrv-vice
 !libusbsiddrv-vice/*
 # Copied in from src/ and the root by test/ci/sync_vice.sh
