@@ -44,16 +44,50 @@ Driver 1.3.0 adds four static methods in [USBSIDDevice.java](java/usbsid-usb-dri
 Target applies to every following open until changed. Open fails when no board matches. Windows with non-default driver (default: UsbDk): call `setdriver_USBSID()` before `enumerate_USBSID()`.  
 
 # Javascript
-A Javascript driver example around [USBSID-Player](https://github.com/LouDnl/USBSID-Player) can be found in the main repo [examples dir](https://github.com/LouDnl/USBSID-Pico/tree/master/examples/config-tool-web/usplayer).  
-Two older examples with jsSID are in the [Javascript](https://github.com/LouDnl/USBSID-Pico-driver/tree/master/javascript).  
+`javascript/` holds three standalone files. None of them imports the another, pick the one that fits.  
+
+| File | Use it for | Link |
+|---|---|---|
+| `usbsid-driver.js` | Config and control of a board (read and write config, clock, SID setup, reset, save), plus plain register writes. One write per call: not suited to streaming a whole tune | WebUSB |
+| `usbsid-webusb.js` | Cycle exact playback. Batches up to 15 cycled writes per packet with several transfers in flight, and controls the onboard player (`playerStart`, `uploadSIDFile`, ...) | WebUSB (Chromium) |
+| `usbsid-webserial.js` | The same cycle exact playback over Web Serial, for browsers without WebUSB (Firefox) | Web Serial (CDC) |
+
+`usbsid-driver.js` is a copy of `examples/config-tool-web/usbsid-driver.js` in the main [repo](https://github.com/LouDnl/USBSID-Pico/tree/master/examples/config-tool-web). The two transports are copies of `web/usbsid-webusb.js` and `web/usbsid-webserial.js` in [USBSID-Player](https://github.com/LouDnl/USBSID-Player). None of them contains emulator code. The player's emulator is its WebAssembly build.  
+Command encoding is duplicated between the driver and the transports, there is no shared code.  
+
+`usbsid-driver.js` loads with a script tag or as a module and registers `USBSIDDevice` (class) and `usbsidDevice` (instance) on `globalThis`.  
+```html
+<script src="usbsid-driver.js"></script>
+<button id="connect">Connect</button>
+<script>
+  document.getElementById('connect').onclick = async () => {
+    await usbsidDevice.connect();            // browser asks to select a board
+    await usbsidDevice.writeReg(0x18, 0x0F); // SID register address, value
+    await usbsidDevice.close();
+  };
+</script>
+```
+Other calls: `writeArray()`, `muteAll()`, `unmuteAll()`, `resetSID()`, `readConfig()`, `setConfigItem()`, `saveConfig()`. See the source for the full set.  
+
+The transports are ES modules: `USBSIDWebUSBTransport` and `USBSIDWebSerialTransport`. Both expose `connect()`, `writeCycled(reg, val, cycles)`, `flush()`, `mute()`, `unmute()`, `resetSID()` and `setClock()`. `cycles` is the delay since the previous write, see Cycle timing above.  
+```js
+import { USBSIDWebUSBTransport } from './usbsid-webusb.js';
+
+const t = new USBSIDWebUSBTransport();
+await t.connect();            // from a user gesture
+t.writeCycled(0x18, 0x0F, 0); // reg, value, cycles
+t.flush();
+```
+
+The two older jsSID examples are deprecated and live in [javascript/deprecated](https://github.com/LouDnl/USBSID-Pico-driver/tree/master/javascript/deprecated).  
 ```shell
 # to run them clone this repository and run `web.py` in the example directory.
 git clone https://github.com/LouDnl/USBSID-Pico-driver
 
 # change directory
-cd USBSID-Pico-driver/javascript/webusb-jsSID
+cd USBSID-Pico-driver/javascript/deprecated/webusb-jsSID
 # or
-cd USBSID-Pico-driver/javascript/webusb-jsSID-worker_driver
+cd USBSID-Pico-driver/javascript/deprecated/webusb-jsSID-worker_driver
 
 # run the example
 python3 web.py
