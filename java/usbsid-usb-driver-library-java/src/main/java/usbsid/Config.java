@@ -150,7 +150,7 @@ public class Config /* implements IConfig */ {
 
     LOAD_MIDI_STATE((byte)0x60),
     SAVE_MIDI_STATE((byte)0x61),
-    RESET_MIDI_STATE((byte)0x63),
+    RESET_MIDI_STATE((byte)0x62),
 
     USBSID_VERSION((byte)0x80),  /* Read version identifier as uint32_t */
     US_PCB_VERSION((byte)0x81),  /* Read PCB version */
