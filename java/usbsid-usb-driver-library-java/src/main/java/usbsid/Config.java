@@ -151,6 +151,7 @@ public class Config /* implements IConfig */ {
     LOAD_MIDI_STATE((byte)0x60),
     SAVE_MIDI_STATE((byte)0x61),
     RESET_MIDI_STATE((byte)0x62),
+    SET_MIDI_UART((byte)0x63),  /* Byte 2 = 0/1, byte 3 = GPIO, MIDI UART in, RP2350A only (auto save and reboot on change) */
 
     USBSID_VERSION((byte)0x80),  /* Read version identifier as uint32_t */
     US_PCB_VERSION((byte)0x81),  /* Read PCB version */
