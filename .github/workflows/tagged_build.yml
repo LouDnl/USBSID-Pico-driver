@@ -3,7 +3,8 @@ name: Driver tagged build
 # Tag d<date> (e.g. d20261024) publishes a snapshot of both drivers in one
 # run: the C/C++ source archives, same as an official release, and the Java
 # JAR and POM, attached as a prerelease that is never marked latest. The
-# snapshot is published only when the C/C++ and the Java build both pass.
+# snapshot is published with failed builds too, its notes say so. JAR and POM
+# are left out when the Java build made none.
 # Official releases stay separate: v* is release-native.yml, java-v* is
 # release-java.yml.
 
@@ -34,8 +35,8 @@ jobs:
     name: Publish tagged build
     runs-on: ubuntu-latest
     needs: [build_native, build_java]
-    # job will only start if there is a new d tag
-    if: startsWith(github.ref, 'refs/tags/d')
+    # Only for a new d tag, runs with failed builds too
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/d') }}
     permissions:
       contents: write
     steps:
@@ -54,6 +55,8 @@ jobs:
 
       # Replaces the JAR tracked in git with a freshly built one
       - name: Download JAR and POM
+        id: jar
+        continue-on-error: true
         uses: actions/download-artifact@v7
         with:
           name: java-driver
@@ -61,6 +64,7 @@ jobs:
 
       # The JAR keeps its pom.xml version, the tag is a date
       - name: Package JAR and POM
+        if: steps.jar.outcome == 'success'
         run: bash test/ci/package.sh java pom release
 
       # One checksum file for every staged file
@@ -73,6 +77,8 @@ jobs:
       - name: Generate release notes
         env:
           SOURCE_TAG: ${{ steps.vars.outputs.tag }}
+          NATIVE_RESULT: ${{ needs.build_native.result }}
+          JAVA_RESULT: ${{ needs.build_java.result }}
         run: |
           # Previous tag, Java tags included, or whole history the first time round
           PREV=$(git tag --sort=-version:refname | grep -vx "$SOURCE_TAG" | head -n 1 || true)
@@ -81,6 +87,14 @@ jobs:
             RANGE="$PREV..HEAD"
           fi
           {
+            if [ "$NATIVE_RESULT" != "success" ]; then
+              echo "**One or more C/C++ test builds failed.**"
+              echo
+            fi
+            if [ "$JAVA_RESULT" != "success" ]; then
+              echo "**One or more Java builds failed, JAR and POM may be missing.**"
+              echo
+            fi
             echo "**C/C++ commits in this tagged build:**"
             git log "$RANGE" --oneline -- src libusbsiddrv-vice
             echo
