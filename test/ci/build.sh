@@ -17,6 +17,9 @@
 #   CXXSTDS   C++ standards to build, space separated (default: c++17)
 #   CSTDS     C standards to build the C tests with (default: c99 c11)
 #   OUT_DIR   output directory (default: ci-out/<target>)
+#   BUILD_ARCH  macOS only: target architecture (default: host), see
+#               macos_arm64.sh. Tests of a foreign architecture link but do
+#               not run
 #
 # Every build is made twice: default, and with -DUSBSID_SID_STREAM (SID stream
 # host API, off by default). Stream tests only exist in the second variant,
@@ -61,6 +64,20 @@ case "$TARGET" in
     ;;
 esac
 
+ARCH="$(uname -m)"
+ARCH_FLAGS=""
+RUN_TESTS=1
+if [ "$(uname -s)" = Darwin ] && [ "${BUILD_ARCH:-$ARCH}" != "$ARCH" ]; then
+  ARCH="$BUILD_ARCH"
+  ARCH_FLAGS="-arch $ARCH"
+  RUN_TESTS=0
+fi
+
+# Run a test program unless it is built for a foreign architecture
+run_test() {
+  if [ "$RUN_TESTS" = 1 ]; then "$1"; else echo "-- skip run, built for $ARCH"; fi
+}
+
 case "$(uname -s)" in
   Linux*)                SHARED_FLAGS="-shared -Wl,--no-undefined"; SHARED_EXT="so";    EXE="" ;;
   Darwin*)               SHARED_FLAGS="-dynamiclib";                SHARED_EXT="dylib"; EXE="" ;;
@@ -72,7 +89,7 @@ LIBUSB_CFLAGS="$(pkg-config --cflags libusb-1.0)"
 LIBUSB_LIBS="$(pkg-config --libs libusb-1.0)"
 
 echo "== target:   $TARGET ($SRC_DIR)"
-echo "== platform: $(uname -s) $(uname -m)"
+echo "== platform: $(uname -s) $ARCH"
 echo "== CC:       $CC ($("$CC" --version | head -n 1))"
 echo "== CXX:      $CXX ($("$CXX" --version | head -n 1))"
 echo "== libusb:   $LIBUSB_CFLAGS $LIBUSB_LIBS"
@@ -104,7 +121,7 @@ for SPEC in $BUILDS; do
     OBJ="$BUILD/obj/$(basename "${SRC%.cpp}").o"
     echo "-- compile $(basename "$SRC")"
     # shellcheck disable=SC2086
-    "$CXX" -std="$CXXSTD" $WARN $MODE_FLAGS $DEFS -fPIC -pthread $LIBUSB_CFLAGS -I"$SRC_DIR" \
+    "$CXX" $ARCH_FLAGS -std="$CXXSTD" $WARN $MODE_FLAGS $DEFS -fPIC -pthread $LIBUSB_CFLAGS -I"$SRC_DIR" \
       -c "$SRC" -o "$OBJ"
     OBJS="$OBJS $OBJ"
   done
@@ -119,7 +136,7 @@ for SPEC in $BUILDS; do
   # Shared library, fails on unresolved symbols
   SHARED="$BUILD/libusbsiddrv.$SHARED_EXT"
   # shellcheck disable=SC2086
-  "$CXX" $SHARED_FLAGS -pthread $OBJS $LIBUSB_LIBS -o "$SHARED"
+  "$CXX" $ARCH_FLAGS $SHARED_FLAGS -pthread $OBJS $LIBUSB_LIBS -o "$SHARED"
   echo "-- shared  $(basename "$SHARED")"
 
   # C API tests: strict C compile, C++ linker for the C++ runtime
@@ -127,11 +144,12 @@ for SPEC in $BUILDS; do
     for CSTD in $CSTDS; do
       NAME="${T%.c}-$CSTD"
       echo "-- test    $NAME"
-      "$CC" -std="$CSTD" -pedantic -Wall -Wextra -Werror $DEFS -I"$SRC_DIR" \
+      # shellcheck disable=SC2086
+      "$CC" $ARCH_FLAGS -std="$CSTD" -pedantic -Wall -Wextra -Werror $DEFS -I"$SRC_DIR" \
         -c "$TESTS/$T" -o "$BUILD/$NAME.o"
       # shellcheck disable=SC2086
-      "$CXX" -pthread "$BUILD/$NAME.o" "$STATIC" $LIBUSB_LIBS -o "$BUILD/$NAME$EXE"
-      "$BUILD/$NAME$EXE"
+      "$CXX" $ARCH_FLAGS -pthread "$BUILD/$NAME.o" "$STATIC" $LIBUSB_LIBS -o "$BUILD/$NAME$EXE"
+      run_test "$BUILD/$NAME$EXE"
     done
   done
 
@@ -140,9 +158,9 @@ for SPEC in $BUILDS; do
     NAME="${T%.cpp}"
     echo "-- test    $NAME"
     # shellcheck disable=SC2086
-    "$CXX" -std="$CXXSTD" $WARN $MODE_FLAGS $DEFS -pthread $LIBUSB_CFLAGS -I"$SRC_DIR" \
+    "$CXX" $ARCH_FLAGS -std="$CXXSTD" $WARN $MODE_FLAGS $DEFS -pthread $LIBUSB_CFLAGS -I"$SRC_DIR" \
       "$TESTS/$T" "$STATIC" $LIBUSB_LIBS -o "$BUILD/$NAME$EXE"
-    "$BUILD/$NAME$EXE"
+    run_test "$BUILD/$NAME$EXE"
   done
 done
 done

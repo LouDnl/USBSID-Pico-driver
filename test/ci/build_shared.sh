@@ -26,7 +26,9 @@
 # no export macros, MinGW exports all symbols of a DLL built that way.
 #
 # Environment:
-#   CXX   C++ compiler (default: c++)
+#   CXX         C++ compiler (default: c++)
+#   BUILD_ARCH  macOS only: target architecture (default: host), see
+#               macos_arm64.sh
 #
 # Output in <out_dir>: the archive and SHA256SUMS. A work directory
 # (work.XXXXXX, objects and staged tree) is created there and kept for
@@ -54,12 +56,15 @@ sha256() {
 }
 
 ARCH="$(uname -m)"
+ARCH_FLAGS=""
 case "$(uname -s)" in
   Linux*)
     OS=linux
     ;;
   Darwin*)
     OS=macos
+    ARCH="${BUILD_ARCH:-$ARCH}"
+    ARCH_FLAGS="-arch $ARCH"
     ;;
   MINGW*|MSYS*|CYGWIN*)
     OS=windows
@@ -92,7 +97,7 @@ for SRC in "$ROOT"/src/*.cpp; do
   O="$OBJ/$(basename "${SRC%.cpp}").o"
   echo "-- compile $(basename "$SRC")"
   # shellcheck disable=SC2086
-  "$CXX" -std=c++17 -O2 -Wall -fPIC -pthread $LIBUSB_CFLAGS -I"$ROOT/src" -c "$SRC" -o "$O"
+  "$CXX" $ARCH_FLAGS -std=c++17 -O2 -Wall -fPIC -pthread $LIBUSB_CFLAGS -I"$ROOT/src" -c "$SRC" -o "$O"
   OBJS="$OBJS $O"
 done
 
@@ -115,7 +120,7 @@ case "$OS" in
     mkdir -p "$PKG/lib/pkgconfig"
     LIB="$PKG/lib/libusbsiddrv.dylib"
     # shellcheck disable=SC2086
-    "$CXX" -dynamiclib -pthread -Wl,-install_name,@rpath/libusbsiddrv.dylib \
+    "$CXX" $ARCH_FLAGS -dynamiclib -pthread -Wl,-install_name,@rpath/libusbsiddrv.dylib \
       -compatibility_version "$MAJOR.0.0" -current_version "$MAJOR.0.0" \
       $OBJS $LIBUSB_LIBS -o "$LIB"
     # Bundle libusb and load it from the directory of libusbsiddrv.dylib
@@ -124,13 +129,16 @@ case "$OS" in
       echo "ERROR: libusb dependency not found in $LIB" >&2
       exit 1
     fi
-    cp -L "$DEP" "$PKG/lib/libusb-1.0.dylib"
+    # Install name of a cross built libusb is no path on this machine
+    cp -L "$(pkg-config --variable=libdir libusb-1.0)/$(basename "$DEP")" "$PKG/lib/libusb-1.0.dylib"
     chmod u+w "$PKG/lib/libusb-1.0.dylib"
     install_name_tool -id @loader_path/libusb-1.0.dylib "$PKG/lib/libusb-1.0.dylib"
     install_name_tool -change "$DEP" @loader_path/libusb-1.0.dylib "$LIB"
     # install_name_tool invalidates signatures, arm64 refuses unsigned code
     codesign --force -s - "$PKG/lib/libusb-1.0.dylib"
     codesign --force -s - "$LIB"
+    lipo "$LIB" -verify_arch "$ARCH"
+    lipo "$PKG/lib/libusb-1.0.dylib" -verify_arch "$ARCH"
     echo "-- otool -L"
     otool -L "$LIB"
     ;;
