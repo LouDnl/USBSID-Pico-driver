@@ -384,7 +384,8 @@ static void TestUplay(void)
   if (std::getenv("CI")) {
     sim.libusb_micro = 28;
     HardSID_Class dev;
-    Check(!dev.Open() && sim.closed == 0, "4U refused with libusb 1.0.28 on an older macOS: " + dev.Error());
+    const bool refused = !dev.Open() && sim.closed == 0;
+    Check(refused, "4U refused with libusb 1.0.28 on an older macOS", dev.Error());
     sim.libusb_micro = 27;
   }
 #endif
