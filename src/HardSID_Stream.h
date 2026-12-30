@@ -40,11 +40,9 @@
 namespace HardSID_NS
 {
 
-enum : uint32_t {
-  HS_CLOCK_HZ       = 1000000,  /* Fixed clock of delays and SIDs */
-  HS_PAL_HZ         = 985248,
-  HS_NTSC_HZ        = 1022727,
-};
+static const uint32_t HS_CLOCK_HZ = 1000000;  /* Fixed clock of delays and SIDs */
+static const uint32_t HS_PAL_HZ   = 985248;
+static const uint32_t HS_NTSC_HZ  = 1022727;
 
 enum {
   HS_PACKAGE_SIZE   = 512,

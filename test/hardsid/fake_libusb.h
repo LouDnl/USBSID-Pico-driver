@@ -18,6 +18,7 @@ struct Sim {
   bool unplugged = false;
   int mode = 0;
   int product = 0x8580;       /* 0x8581 for a UPlay */
+  int libusb_micro = 27;      /* 28 or later: driver refuses a 4U on macOS before 27.3.1 */
 
   /* Result */
   int starts = 0;

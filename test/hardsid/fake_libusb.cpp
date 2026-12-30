@@ -160,6 +160,14 @@ int LIBUSB_CALL libusb_bulk_transfer(libusb_device_handle *, unsigned char ep, u
   return 0;
 }
 
+/* Called on macOS only */
+const struct libusb_version * LIBUSB_CALL libusb_get_version(void)
+{
+  static const struct libusb_version older = {1, 0, 27, 0, "", ""}, newer = {1, 0, 28, 0, "", ""};
+  return sim.libusb_micro < 28 ? &older : &newer;
+}
+int LIBUSB_CALL libusb_set_interface_alt_setting(libusb_device_handle *, int, int) { return LIBUSB_ERROR_NOT_SUPPORTED; }
+
 /* Calls of USBSID.cpp, no USBSID-Pico is attached */
 struct libusb_transfer * LIBUSB_CALL libusb_alloc_transfer(int) { return nullptr; }
 int LIBUSB_CALL libusb_attach_kernel_driver(libusb_device_handle *, int) { return LIBUSB_ERROR_NOT_SUPPORTED; }

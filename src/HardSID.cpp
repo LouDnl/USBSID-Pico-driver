@@ -506,7 +506,7 @@ bool HardSID_Class::Transmit(void)
     if (!SendPackage(package)) return false;
     last_send_ = Now();
     inflight_.push_back(package.cycles);
-    while (inflight_.size() > RING_SIZE / HS_PACKAGE_SIZE) inflight_.pop_front();
+    while (inflight_.size() > (size_t)RING_SIZE / HS_PACKAGE_SIZE) inflight_.pop_front();
     std::lock_guard<std::mutex> lock(mutex_);
     stats_.packages++;
     stats_.underruns += dry;

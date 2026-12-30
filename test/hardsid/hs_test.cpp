@@ -379,6 +379,15 @@ static void TestManager(void)
 
 static void TestUplay(void)
 {
+#ifdef __APPLE__
+  /* CI runs a macOS older than 27.3.1 */
+  if (std::getenv("CI")) {
+    sim.libusb_micro = 28;
+    HardSID_Class dev;
+    Check(!dev.Open() && sim.closed == 0, "4U refused with libusb 1.0.28 on an older macOS: " + dev.Error());
+    sim.libusb_micro = 27;
+  }
+#endif
   sim.product = 0x8581;
   Check(HardSID_Class::Count() == 0 && HardSID_Class::Count(HS_UPLAY) == 1, "UPlay counted as its own model");
   USBSID_Manager m;
