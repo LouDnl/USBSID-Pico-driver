@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Copy driver sources from src/ and the root README.md and LICENSE into
-# libusbsiddrv-vice/.
+# Copy driver sources and LICENSE-hardsid4u from src/ and the root README.md
+# and LICENSE into libusbsiddrv-vice/.
 #
 # Usage: test/ci/sync_vice.sh
 #
@@ -13,5 +13,5 @@ set -eu
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
-cp "$ROOT"/src/*.cpp "$ROOT"/src/*.h "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/libusbsiddrv-vice/"
-echo "== copied src/*.cpp src/*.h README.md LICENSE into libusbsiddrv-vice/"
+cp "$ROOT"/src/*.cpp "$ROOT"/src/*.h "$ROOT"/src/LICENSE-hardsid4u "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/libusbsiddrv-vice/"
+echo "== copied src/*.cpp src/*.h src/LICENSE-hardsid4u README.md LICENSE into libusbsiddrv-vice/"

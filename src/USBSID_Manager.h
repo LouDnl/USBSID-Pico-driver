@@ -34,6 +34,9 @@
 #include <vector>
 
 #include "USBSID.h"
+#ifdef USBSID_HARDSID
+  #include "HardSID.h"
+#endif /* USBSID_HARDSID */
 
 
 /**
@@ -48,6 +51,15 @@
  * Local register addressing (config) of a connected board is not changed
  * The manager only decides which board's USBSID_Class gets a write, a
  * caller computes the same board-local register as for a single board
+ *
+ * Define USBSID_HARDSID for the whole project to add HardSID 4U and UPlay support
+ * OpenAll() opens one only for a "hardsid:" entry in serials
+ *   "hardsid:4u"      all four sockets
+ *   "hardsid:4u:2,3"  sockets 2 and 3 only, in that order, a 4U cannot detect empty ones
+ *   "hardsid:uplay"   one SID in socket 1, "hardsid:uplay:2" in socket 2
+ * A second 4U or UPlay entry opens a second device, all are numbered after the USBSID-Pico boards
+ * A HardSID needs cycled writes, starts about 200 ms after the first write and has no SID reads:
+ * reads return the last written value. Board() returns nullptr for it
  *
  */
 class USBSID_Manager {
@@ -188,6 +200,19 @@ class USBSID_Manager {
     std::vector<LogicalSlot> logical_map_;
 
     void BuildLogicalMap(void);
+
+#ifdef USBSID_HARDSID
+    struct HardSIDBoard {
+      std::unique_ptr<HardSID_NS::HardSID_Class> dev;
+      std::vector<int> chips;  /* Chip of each local slot */
+    };
+    std::vector<HardSIDBoard> hardsids_;  /* Board index devices_.size() and up */
+
+    void OpenHardSID(const std::string & serial, int (&count)[2]);
+    HardSIDBoard * HardSIDOf(int logical_sid);
+    static void WriteHardSID(HardSIDBoard & board, uint8_t reg, uint8_t val, uint16_t cycles);
+    static uint8_t ReadHardSID(HardSIDBoard & board, uint8_t reg);
+#endif /* USBSID_HARDSID */
 };
 
 #endif /* _USBSID_MANAGER_H_ */

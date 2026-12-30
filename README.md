@@ -23,9 +23,10 @@ Usage information is available in [USBSID.h](src/USBSID.h).
 For native C applications refer to [USBSIDInterface.h](src/USBSIDInterface.h) which is a wrapper around the C++ functions.  
 For using multiple boards at once refer to [USBSID_Manager.h](src/USBSID_Manager.h), which opens every attached board and addresses all their SIDs as one continuous range of SID numbers. Each board's SIDs follow that board's own configuration (its SID numbering, flipped/mixed socket presets included). Remapping them is up to the player/emulator settings or command line.  
 For native C applications refer to [USBSIDManagerInterface.h](src/USBSIDManagerInterface.h) which is a wrapper around the multiboard C++ functions.  
+Optional HardSID 4U and UPlay support, off by default, see [docs/HARDSID.md](https://github.com/LouDnl/USBSID-Pico-driver/blob/master/docs/HARDSID.md).  
 
 ## Vice
-[libusbsiddrv-vice](libusbsiddrv-vice) holds `Makefile.am` for the driver in Vice (`vice/src/lib/libusbsiddrv`), its sources are in [src](src). Run `test/ci/sync_vice.sh` to copy `src/*.cpp`, `src/*.h`, `README.md` and `LICENSE` into it, or use the `USBSID-Pico-driver-vice-<version>` archive of a release. See [NOTICE.md](libusbsiddrv-vice/NOTICE.md).  
+[libusbsiddrv-vice](libusbsiddrv-vice) holds `Makefile.am` for the driver in Vice (`vice/src/lib/libusbsiddrv`), its sources are in [src](src). Run `test/ci/sync_vice.sh` to copy `src/*.cpp`, `src/*.h`, `README.md`, `LICENSE` and `LICENSE-hardsid4u` into it, or use the `USBSID-Pico-driver-vice-<version>` archive of a release. See [NOTICE.md](libusbsiddrv-vice/NOTICE.md).  
 
 # Java API
 Full API documentation: [docs/JAVA_API.md](https://github.com/LouDnl/USBSID-Pico-driver/blob/master/docs/JAVA_API.md).  

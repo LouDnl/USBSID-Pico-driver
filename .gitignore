@@ -40,6 +40,8 @@
 !test
 !test/build
 !test/bench
+!test/hardsid
+!test/hardsid/**
 !test/ci
 !test/ci/**
 !java
@@ -71,6 +73,7 @@ libusbsiddrv-vice/*.cpp
 libusbsiddrv-vice/*.h
 libusbsiddrv-vice/README.md
 libusbsiddrv-vice/LICENSE
+libusbsiddrv-vice/LICENSE-hardsid4u
 !webusb
 !webusb/*
 

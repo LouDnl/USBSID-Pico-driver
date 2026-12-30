@@ -21,9 +21,10 @@
 #               macos_arm64.sh. Tests of a foreign architecture link but do
 #               not run
 #
-# Every build is made twice: default, and with -DUSBSID_SID_STREAM (SID stream
-# host API, off by default). Stream tests only exist in the second variant,
-# output directories of that variant end in -stream.
+# Every build is made three times: default, with -DUSBSID_SID_STREAM (SID stream
+# host API) and with -DUSBSID_HARDSID (HardSID), both off by default. Output
+# directories of these variants end in -stream and -hardsid. HardSID tests run on
+# a simulated 4U and UPlay that replace libusb.
 #
 # Per C++ standard: every .cpp compiles to an object, these objects form a
 # static and a shared library, test programs link against the static
@@ -75,7 +76,7 @@ fi
 
 # Run a test program unless it is built for a foreign architecture
 run_test() {
-  if [ "$RUN_TESTS" = 1 ]; then "$1"; else echo "-- skip run, built for $ARCH"; fi
+  if [ "$RUN_TESTS" = 1 ]; then "$@"; else echo "-- skip run, built for $ARCH"; fi
 }
 
 case "$(uname -s)" in
@@ -99,7 +100,7 @@ mkdir -p "$OUT_DIR"
 # Build list: <std> or <std>:noexc
 BUILDS="$CXXSTDS $NOEXC_STD:noexc"
 
-for VARIANT in default stream; do
+for VARIANT in default stream hardsid; do
 for SPEC in $BUILDS; do
   CXXSTD="${SPEC%%:*}"
   case "$SPEC" in
@@ -110,6 +111,9 @@ for SPEC in $BUILDS; do
   if [ "$VARIANT" = "stream" ]; then
     DEFS="-DUSBSID_SID_STREAM"
     BUILD="$BUILD-stream"
+  elif [ "$VARIANT" = "hardsid" ]; then
+    DEFS="-DUSBSID_HARDSID"
+    BUILD="$BUILD-hardsid"
   fi
   mkdir -p "$BUILD/obj"
   echo
@@ -162,8 +166,17 @@ for SPEC in $BUILDS; do
       "$TESTS/$T" "$STATIC" $LIBUSB_LIBS -o "$BUILD/$NAME$EXE"
     run_test "$BUILD/$NAME$EXE"
   done
+
+  # HardSID tests, no libusb
+  if [ "$VARIANT" = "hardsid" ]; then
+    echo "-- test    hs_test"
+    # shellcheck disable=SC2086
+    "$CXX" $ARCH_FLAGS -std="$CXXSTD" $WARN $MODE_FLAGS $DEFS -pthread $LIBUSB_CFLAGS -I"$SRC_DIR" \
+      "$ROOT/test/hardsid/hs_test.cpp" "$ROOT/test/hardsid/fake_libusb.cpp" "$STATIC" -o "$BUILD/hs_test$EXE"
+    run_test "$BUILD/hs_test$EXE" ci
+  fi
 done
 done
 
 echo
-echo "==== $TARGET: all builds and tests passed ($BUILDS, default and stream)"
+echo "==== $TARGET: all builds and tests passed ($BUILDS, default, stream and hardsid)"

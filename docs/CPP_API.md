@@ -51,6 +51,7 @@ Compile options (define for every file that includes driver headers):
 | `USE_VENDOR_ITF` | Use the vendor interface instead of CDC. Always on for macOS |
 | `USBSID_OUT_PACKETS=<n>` | 64 byte packets per threaded OUT transfer. Default 8 on Android, 1 elsewhere. Values above 1 raise throughput on hosts with slow transfer round trips. With a finite transfer timeout (macOS) long write delays can exceed it |
 | `USBSID_DEBUG` | Debug output |
+| `USBSID_HARDSID` | Adds HardSID 4U and UPlay support to `USBSID_Manager`, for the whole project. See [HARDSID.md](HARDSID.md) |
 
 ## Linux
 
@@ -64,7 +65,7 @@ g++ -std=c++17 -I src main.cpp src/*.cpp $(pkg-config --cflags --libs libusb-1.0
 for f in src/*.cpp; do
   g++ -std=c++17 -fPIC -pthread -I src $(pkg-config --cflags libusb-1.0) -c "$f" -o "$(basename "${f%.cpp}").o"
 done
-ar rcs libusbsiddrv.a USBSID*.o
+ar rcs libusbsiddrv.a USBSID*.o HardSID*.o
 g++ main.cpp libusbsiddrv.a $(pkg-config --cflags --libs libusb-1.0) -pthread -I src -o myapp
 ```
 
@@ -107,12 +108,15 @@ add_library(usbsiddrv STATIC
   third_party/usbsid/USBSID.cpp
   third_party/usbsid/USBSIDInterface.cpp
   third_party/usbsid/USBSID_Manager.cpp
-  third_party/usbsid/USBSIDManagerInterface.cpp)
+  third_party/usbsid/USBSIDManagerInterface.cpp
+  third_party/usbsid/HardSID.cpp
+  third_party/usbsid/HardSID_Stream.cpp)
 target_include_directories(usbsiddrv PUBLIC third_party/usbsid)
 target_compile_features(usbsiddrv PUBLIC cxx_std_11)
 set_target_properties(usbsiddrv PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(usbsiddrv PUBLIC PkgConfig::LIBUSB Threads::Threads)
 # target_compile_definitions(usbsiddrv PUBLIC USBSID_SID_STREAM)
+# target_compile_definitions(usbsiddrv PUBLIC USBSID_HARDSID)
 
 add_executable(myapp main.cpp)
 target_link_libraries(myapp PRIVATE usbsiddrv)
@@ -121,7 +125,7 @@ target_link_libraries(myapp PRIVATE usbsiddrv)
 ## VICE style autotools
 
 [libusbsiddrv-vice](../libusbsiddrv-vice) holds `Makefile.am` for `vice/src/lib/libusbsiddrv`. It builds `libusbsiddrv.a` from four `.cpp` files and lists headers (incl. `usbsid_protocol.h`) in `noinst_HEADERS`. It adds `-Wno-unused-variable` to the C++ flags. VICE configure compiles C++ with `-fno-exceptions` and falls back to C++11.  
-Run `test/ci/sync_vice.sh` to copy `src/*.cpp`, `src/*.h`, `README.md` and `LICENSE` into that directory. Every release also ships a `USBSID-Pico-driver-vice-<version>` archive with the same files. See [NOTICE.md](../libusbsiddrv-vice/NOTICE.md).  
+Run `test/ci/sync_vice.sh` to copy `src/*.cpp`, `src/*.h`, `README.md`, `LICENSE` and `LICENSE-hardsid4u` into that directory. Every release also ships a `USBSID-Pico-driver-vice-<version>` archive with the same files. See [NOTICE.md](../libusbsiddrv-vice/NOTICE.md).  
 `test/ci/build.sh <src|vice>` builds and tests both trees. No hardware needed.
 
 # Usage mode B: prebuilt shared library
@@ -577,6 +581,11 @@ struct LogicalSlot {
 ```
 
 Slots of a board are listed in that board's own SID order, following flipped and mixed socket presets. Remapping to player or emulator numbering is up to the caller.
+
+## HardSID 4U and UPlay
+
+Optional, off by default: with `USBSID_HARDSID` defined for the whole project, `USBSID_Manager` also plays on a HardSID 4U or UPlay.  
+See [HARDSID.md](HARDSID.md).
 
 # Reference: C interface USBSIDManagerInterface.h
 
