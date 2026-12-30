@@ -19,7 +19,7 @@ Common driver topics are in [CPP_API.md](CPP_API.md).
 | Part | State |
 |---|---|
 | HardSID 4U on Linux | Played on a real device |
-| HardSID UPlay | Run on a simulated device only, never on a real UPlay |
+| HardSID UPlay on Linux | Played on a real device, both sockets |
 | macOS, Windows | Not compiled, not tested |
 
 # Enable
