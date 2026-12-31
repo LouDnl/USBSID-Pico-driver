@@ -176,7 +176,7 @@ Default without a call: `usbx` on Linux and macOS, `libusb` with UsbDk on Window
 | `byte[] USBSID_getsocketconfig()` | Raw socket config, 12 bytes |
 | `int[] USBSID_parsesocketconfig(byte[] socketcfg)` | Parse into 16 ints: socket 1 enabled, dual, chip type, SID 1 type, SID 2 type (indexes 0 to 4); socket 2 same (5 to 9); SIDs on socket 1, SIDs on socket 2, total (10 to 12); mirrored, flipped, mixed (13 to 15) |
 | `int USBSID_getsocketsidtype(int socket, int sidno, byte[] socketcfg)` | SID type of SID 1 or 2 on socket 1 or 2 |
-| `int USBSID_sidtypebysidno(int sidno, byte[] socketcfg)` | SID type by board SID number |
+| `int USBSID_sidtypebysidno(int sidno, byte[] socketcfg)` | SID type at address `sidno * 0x20`, `sidno` 0 to 3, follows flipped and mixed sockets. `1` (N/A) without a SID there |
 | `int USBSID_getnumsids()` | Number of SIDs configured |
 | `String USBSID_getpcbversion()` | PCB version string, e.g. `"1.5"` |
 | `String USBSID_getfwversion()` | Firmware version string |

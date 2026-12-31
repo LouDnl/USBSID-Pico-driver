@@ -753,73 +753,46 @@ public class USBSID extends USBSIDDevice implements IUSBSID {
     return 0;
   }
 
+  /**
+   * Get type of the SID at address sidno * 0x20
+   * Firmware routes by SID id, flipped and mixed bits are labels
+   *
+   * @param sidno SID number on the board, 0 to 3
+   * @param socketcfg reply of USBSID_getsocketconfig()
+   * @return SID type, 1 (N/A) without a SID at that address
+   */
   @Override
   public int USBSID_sidtypebysidno(int sidno, byte[] socketcfg)
   {
     final int[] parsedcfg = USBSID_parsesocketconfig(socketcfg);
-    int socketone_en = parsedcfg[0];
-    int socketone_sidone = parsedcfg[3];
-    int socketone_sidtwo = parsedcfg[4];
-    int sockettwo_en = parsedcfg[5];
-    int sockettwo_sidone = parsedcfg[8];
-    int sockettwo_sidtwo = parsedcfg[9];
-    int socketone_numsids = parsedcfg[10];
-    int sockettwo_numsids = parsedcfg[11];
-    int numsids = parsedcfg[12];
+    final boolean mirrored = (parsedcfg[13] == 1);
 
+    /* Enabled SIDs in socket order, socket two repeats socket one when mirrored */
+    final int[] ids = new int[4];
+    final int[] types = new int[4];
+    int count = 0;
+    for (int socket = 0; socket < (mirrored ? 1 : 2); socket++) {
+      for (int sid = 0; sid < parsedcfg[10 + socket]; sid++) {
+        /* First SID: low nibble of id byte, high nibble of type byte */
+        ids[count] = (socketcfg[8 + socket] >> (4 * sid)) & 0xF;
+        types[count] = parsedcfg[3 + (5 * socket) + sid];
+        count++;
+      }
+    }
 
-    int configs[][] = {
-       /* 0 Single one */
-      {socketone_sidone},
-       /* 1 Single two */
-      {sockettwo_sidone},
-      /* 2 Dual (one + two) */
-      {socketone_sidone, sockettwo_sidone},
-      /* 3 Dual one */
-      {socketone_sidone, socketone_sidtwo},
-      /* 4 Dual two */
-      {sockettwo_sidone, sockettwo_sidtwo},
-      /* 5 Tripe one (dual one, single two) */
-      {socketone_sidone, socketone_sidtwo, sockettwo_sidone},
-      /* 6 Tripe two (single one, dual two) */
-      {socketone_sidone, sockettwo_sidone, sockettwo_sidtwo},
-      /* 7 Quad */
-      {socketone_sidone, socketone_sidtwo, sockettwo_sidone, sockettwo_sidtwo},
-    };
+    /* Use socket order when mirrored (firmware ignores ids) and when ids are out of range
+     * or not unique (firmware without ids) */
+    boolean valid = !mirrored;
+    int seen = 0;
+    for (int i = 0; i < count; i++) {
+      if (ids[i] > 3 || (seen & (1 << ids[i])) != 0) valid = false;
+      seen |= (1 << ids[i]);
+    }
 
-    int sidtypes[] = null;
-    switch (numsids) {
-      case 1:
-        sidtypes =
-          ((socketone_en == 1) ? configs[0] : (sockettwo_en == 1) ? configs[1] : null);
-        break;
-      case 2:
-        sidtypes =
-          ((socketone_en == 1 && socketone_numsids == 1)
-              && (sockettwo_en == 1 && sockettwo_numsids == 1)
-            ? configs[2]
-            : (socketone_en == 1 && socketone_numsids == 2)
-            ? configs[3]
-            : (sockettwo_en == 1 && sockettwo_numsids == 2)
-            ? configs[4]
-            : null);
-        break;
-      case 3:
-        sidtypes =
-          ((socketone_en == 1 && socketone_numsids == 2)
-            ? configs[5]
-            : (sockettwo_en == 1 && sockettwo_numsids == 2)
-            ? configs[6]
-            : null);
-        break;
-      case 4:
-        sidtypes = configs[7];
-        break;
-      default:
-        sidtypes = null;
-    };
-
-    return sidtypes[sidno];
+    for (int i = 0; i < count; i++) {
+      if ((valid ? ids[i] : i) == sidno) return types[i];
+    }
+    return 1; /* N/A */
   }
 
   @Override

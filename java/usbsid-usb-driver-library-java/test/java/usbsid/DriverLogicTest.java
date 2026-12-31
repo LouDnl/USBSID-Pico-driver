@@ -49,6 +49,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.testng.annotations.AfterMethod;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 /**
@@ -359,5 +360,47 @@ public class DriverLogicTest
     assertFalse(USBSID.validBatch(new int[0]));
     assertFalse(USBSID.validBatch(new int[]{256}));
     assertNull(new USBSID().USBSID_readmulti(new int[]{0x1B}));
+  }
+
+  private static byte[] socketConfig(String hex)
+  {
+    final String[] part = hex.split(" ");
+    final byte[] r = new byte[part.length];
+    for (int i = 0; i < part.length; i++) r[i] = (byte)Integer.parseInt(part[i], 16);
+    return r;
+  }
+
+  /* Layout name, socket config, SID type at $00, $20, $40 and $60 */
+  @DataProvider
+  private Object[][] socketLayouts()
+  {
+    return new Object[][]{
+      {"single socket one", "37 7F 10 00 31 00 00 11 F0 FF 00 FF", new int[]{3, 1, 1, 1}},
+      {"single socket two", "37 7F 00 00 11 10 00 21 FF F0 00 FF", new int[]{2, 1, 1, 1}},
+      {"dual both", "37 7F 10 00 31 10 00 21 F0 F1 00 FF", new int[]{3, 2, 1, 1}},
+      {"dual both flipped", "37 7F 10 00 31 10 00 21 F1 F0 02 FF", new int[]{2, 3, 1, 1}},
+      {"dual both hotflipped, flip bit clear", "37 7F 10 00 31 10 00 21 F1 F0 00 FF", new int[]{2, 3, 1, 1}},
+      {"dual socket one", "37 7F 11 02 23 00 01 11 10 FF 00 FF", new int[]{2, 3, 1, 1}},
+      {"dual socket two", "37 7F 00 00 11 11 04 32 FF 10 00 FF", new int[]{3, 2, 1, 1}},
+      {"triple, dual socket one", "37 7F 11 04 32 10 00 21 10 F2 00 FF", new int[]{3, 2, 2, 1}},
+      {"triple, dual socket two", "37 7F 10 00 31 11 02 24 F0 21 00 FF", new int[]{3, 2, 4, 1}},
+      {"quad", "37 7F 11 02 32 11 02 23 10 32 00 FF", new int[]{3, 2, 2, 3}},
+      {"quad flipped", "37 7F 11 02 32 11 02 23 32 10 02 FF", new int[]{2, 3, 3, 2}},
+      {"quad mixed", "37 7F 11 02 32 11 02 23 30 21 04 FF", new int[]{3, 2, 3, 2}},
+      {"quad flipped and mixed", "37 7F 11 02 32 11 02 23 31 20 06 FF", new int[]{2, 3, 3, 2}},
+      {"mirrored", "37 7F 10 00 31 10 00 21 F0 F1 01 FF", new int[]{3, 1, 1, 1}},
+      {"mirrored, flipped ids", "37 7F 10 00 31 10 00 21 F1 F0 03 FF", new int[]{3, 1, 1, 1}},
+      {"mirrored dual", "37 7F 11 02 32 11 02 23 10 32 01 FF", new int[]{3, 2, 1, 1}},
+      {"no ids", "37 7F 10 00 31 10 00 21 00 00 00 FF", new int[]{3, 2, 1, 1}},
+    };
+  }
+
+  @Test(dataProvider = "socketLayouts")
+  public void sidTypeBySidNo(String layout, String config, int[] types)
+  {
+    final USBSID usbsid = new USBSID();
+    for (int sid = 0; sid < 4; sid++) {
+      assertEquals(usbsid.USBSID_sidtypebysidno(sid, socketConfig(config)), types[sid], layout + ", SID " + sid);
+    }
   }
 }
