@@ -215,6 +215,7 @@ void USBSID_Manager::BuildLogicalMap(void)
     struct Found { int id; int type; int socket; };
     std::vector<Found> found;
     for (int socket = 1; socket <= 2; socket++) {
+      if (mirrored && !found.empty()) break;   /* Socket two repeats socket one */
       int n = dev->USBSID_GetSocketNumSIDS(socket, board.socketconfig);
       if (n <= 0) continue;
       const uint8_t ids = cfg[(socket == 1) ? 8 : 9];
@@ -225,13 +226,14 @@ void USBSID_Manager::BuildLogicalMap(void)
       }
     }
 
-    /* Ids are 0..3 and unless mirrored used once each
+    /* Ids are 0..3 and used once each
      * Anything else (firmware that does not fill bytes 8/9 sends all zeroes)
-     * falls back to socket order, the same order such firmware routes by */
-    bool ids_valid = true;
+     * falls back to socket order, the same order such firmware routes by
+     * Firmware ignores ids of a mirrored board, SIDs of socket one are 0 and 1 */
+    bool ids_valid = !mirrored;
     uint8_t seen = 0;
     for (const Found &f : found) {
-      if (f.id > 3 || (!mirrored && (seen & (1u << f.id)) != 0)) { ids_valid = false; break; }
+      if (f.id > 3 || (seen & (1u << f.id)) != 0) { ids_valid = false; break; }
       seen |= (uint8_t)(1u << f.id);
     }
     if (!ids_valid) {
@@ -241,15 +243,11 @@ void USBSID_Manager::BuildLogicalMap(void)
       continue;
     }
 
-    /* In id order, a mirrored id (two sockets on one address) is one slot
-     * A write to it reaches both, first socket's type and socket are used */
+    /* In id order */
     std::stable_sort(found.begin(), found.end(),
                      [](const Found &x, const Found &y) { return x.id < y.id; });
-    int last_id = -1;
     for (const Found &f : found) {
-      if (f.id == last_id) continue;
       logical_map_.push_back({(int)b, f.id, f.type, f.socket});
-      last_id = f.id;
     }
   }
 }
