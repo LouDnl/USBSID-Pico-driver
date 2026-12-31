@@ -84,6 +84,10 @@ int main(void)
   check(playermute_USBSID(NULL, 1, 1, true) == -1, "playermute NULL");
   check(playertime_USBSID(NULL) == -1, "playertime NULL");
   check(!playermuted_USBSID(NULL, cfg), "playermuted NULL");
+  check(strcmp(chiptypename_USBSID(0), "MOS") == 0, "chiptypename");
+  check(strcmp(chiptypename_USBSID(-1), "Unknown") == 0, "chiptypename out of range");
+  check(strcmp(sidtypename_USBSID(3), "6581") == 0, "sidtypename");
+  check(strcmp(sidtypename_USBSID(-1), "Unknown") == 0, "sidtypename out of range");
   close_USBSID(NULL);
 
   /* Unopened handle */

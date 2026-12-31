@@ -272,6 +272,12 @@ extern "C"
     if( p == NULL || cfg == NULL ) return 0;
     return ((USBSID_Class*)p)->USBSID_GetSocketSIDType2(socket, cfg);
   };
+  const char *chiptypename_USBSID(int chip_type) {
+    return USBSID_Class::USBSID_ChipTypeName(chip_type);
+  };
+  const char *sidtypename_USBSID(int sid_type) {
+    return USBSID_Class::USBSID_SIDTypeName(sid_type);
+  };
   bool initialised_USBSID(USBSIDitf p) {
     /* Callable without connection */
     if( p == NULL ) return false;

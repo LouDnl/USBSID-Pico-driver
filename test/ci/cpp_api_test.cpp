@@ -5,6 +5,7 @@
  */
 
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "USBSID.h"
@@ -42,6 +43,11 @@ int main(void)
     check(us.USBSID_GetSerial().empty(), "empty serial before open");
     uint8_t cfg[SOCKET_BUFFER_SIZE] = {0};
     check(us.USBSID_GetSocketConfig(cfg) == nullptr, "socketconfig without connection");
+    check(std::strcmp(USBSID_Class::USBSID_ChipTypeName(CHIP_TESID), "TESID") == 0, "chiptypename");
+    check(std::strcmp(USBSID_Class::USBSID_ChipTypeName(CHIP_COUNT), "Unknown") == 0, "chiptypename out of range");
+    check(std::strcmp(USBSID_Class::USBSID_ChipTypeName(1000), "Unknown") == 0, "chiptypename far out of range");
+    check(std::strcmp(USBSID_Class::USBSID_SIDTypeName(2), "8580") == 0, "sidtypename");
+    check(std::strcmp(USBSID_Class::USBSID_SIDTypeName(5), "Unknown") == 0, "sidtypename out of range");
 #ifdef USBSID_SID_STREAM
     {
       uint8_t mem[128];

@@ -562,6 +562,8 @@ namespace USBSID_NS
       int USBSID_GetSocketChipType(int socket, uint8_t socket_config[]);       /* Get the socket chip type configured */
       int USBSID_GetSocketSIDType1(int socket, uint8_t socket_config[]);       /* Get the socket SID 1 type configured */
       int USBSID_GetSocketSIDType2(int socket, uint8_t socket_config[]);       /* Get the socket SID 2 type configured (only works for clone chip types ofcourse) */
+      static const char* USBSID_ChipTypeName(int chip_type);                   /* Display name of a ChipType e.g. "TESID", "Unknown" if out of range */
+      static const char* USBSID_SIDTypeName(int sid_type);                     /* Display name of a SIDType e.g. "6581", "Unknown" if out of range */
       int USBSID_GetNumSIDs(void);                                             /* Get the total number of sids configured */
       int USBSID_GetFMOplSID(void);                                            /* Get the sid number (if configured) to address FMOpl */
       int USBSID_GetPCBVersion(void);                                          /* Get the PCB version integer (15 = v1.5), cached, 0 on failure */

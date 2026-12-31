@@ -356,9 +356,11 @@ Match order: serial target wins over index target.
 | `int USBSID_RefreshSocketConfig(uint8_t socket_config[])` | Re-read on every call, refreshes cached SID counts. `12` or `-1` |
 | `int USBSID_ReadFullConfig(uint8_t config[64])` | Raw `READ_CONFIG` reply, markers checked. `64` or `-1` |
 | `int USBSID_GetSocketNumSIDS(int socket, uint8_t cfg[])` | SIDs configured on a socket |
-| `int USBSID_GetSocketChipType(int socket, uint8_t cfg[])` | Chip type of a socket |
-| `int USBSID_GetSocketSIDType1(int socket, uint8_t cfg[])` | Type of SID 1 of a socket |
-| `int USBSID_GetSocketSIDType2(int socket, uint8_t cfg[])` | Type of SID 2 of a socket (clone chip types only) |
+| `int USBSID_GetSocketChipType(int socket, uint8_t cfg[])` | Chip type of a socket, name from `USBSID_ChipTypeName()` |
+| `int USBSID_GetSocketSIDType1(int socket, uint8_t cfg[])` | Type of SID 1 of a socket, name from `USBSID_SIDTypeName()` |
+| `int USBSID_GetSocketSIDType2(int socket, uint8_t cfg[])` | Type of SID 2 of a socket (clone chip types only), name from `USBSID_SIDTypeName()` |
+| `static const char* USBSID_ChipTypeName(int chip_type)` | Display name of a chip type, e.g. `"TESID"`. `"Unknown"` out of range |
+| `static const char* USBSID_SIDTypeName(int sid_type)` | Display name of a SID type: `"N/A"`, `"8580"`, `"6581"` or `"FMOpl"`. `"Unknown"` for `0` and out of range |
 | `int USBSID_GetNumSIDs(void)` | Total SIDs configured, `0` when not open |
 | `int USBSID_GetFMOplSID(void)` | SID number that addresses FMOpl, if configured |
 | `int USBSID_GetPCBVersion(void)` | PCB version integer (15 = v1.5), cached, `0` on failure |
@@ -510,6 +512,8 @@ Each function maps to a C++ member of the same purpose. Semantics, return values
 | `refreshsocketconfig_USBSID(itf, uint8_t *cfg)` | `USBSID_RefreshSocketConfig`, buffer `USBSID_SOCKETCONFIG_LEN`, `12` or `-1` |
 | `bool getsocketconfig_USBSID(itf, uint8_t *cfg)` | `USBSID_GetSocketConfig`. Succeeds once per open |
 | `getsocketnumsids_USBSID`, `getsocketchiptype_USBSID`, `getsocketsidtype1_USBSID`, `getsocketsidtype2_USBSID` (`itf, int socket, uint8_t *cfg`) | socket config parsers |
+| `const char *chiptypename_USBSID(int chip_type)` | `USBSID_ChipTypeName`, needs no handle |
+| `const char *sidtypename_USBSID(int sid_type)` | `USBSID_SIDTypeName`, needs no handle |
 | `cloneset_USBSID(itf, socket, sid, type, variant, USBSIDcloneresult *out)` | `USBSID_CloneSetSidType`, waits up to 10 s |
 | `clonesync_USBSID(itf, uint8_t socket_mask, uint8_t *out)` | `USBSID_CloneSync`, `out` holds `USBSID_CLONE_REPLY_LEN` bytes, waits up to 30 s |
 | `clonecaps_USBSID(itf, socket, sid, USBSIDclonecaps *out)` | `USBSID_CloneGetCaps` |
