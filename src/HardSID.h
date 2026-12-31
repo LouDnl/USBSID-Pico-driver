@@ -69,7 +69,7 @@ class HardSID_Class {
       Model model = HS_4U;
       int socket = 0;               /* UPlay: socket to play on, 0 or 1 */
       uint32_t clock_hz = HS_PAL_HZ;
-      int cushion_ms = 200;         /* Writes buffered before playback starts, also the latency */
+      int cushion_ms = 60;          /* Writes buffered before playback starts, also the latency */
       double max_stretch = 0.015;   /* 0 disables tempo correction */
     };
 
@@ -121,6 +121,10 @@ class HardSID_Class {
 
     /** @brief Set the clock for following writes */
     void SetClock(uint32_t clock_hz);
+
+    /** @brief Milliseconds buffered above (below when negative) the cushion, smoothed, 0 while nothing plays
+     * A caller that waits a fraction of it extra per frame follows the device clock, delays are not stretched then */
+    double Lead(void);
 
     Stats GetStats(void);
 
@@ -174,6 +178,7 @@ class HardSID_Class {
     std::string error_;
     uint8_t shadow_[HS_CHIPS][32] = {};
     Stats stats_;
+    double lead_ms_ = 0;
 
     /* Device thread */
     HardSID_Stream stream_;

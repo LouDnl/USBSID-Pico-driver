@@ -58,7 +58,7 @@
  *   "hardsid:4u:2,3"  sockets 2 and 3 only, in that order, a 4U cannot detect empty ones
  *   "hardsid:uplay"   one SID in socket 1, "hardsid:uplay:2" in socket 2
  * A second 4U or UPlay entry opens a second device, all are numbered after the USBSID-Pico boards
- * A HardSID needs cycled writes, starts about 200 ms after the first write and has no SID reads:
+ * A HardSID needs cycled writes, starts about 60 ms after the first write (SetHardSIDBuffer()) and has no SID reads:
  * reads return the last written value. Board() returns nullptr for it
  *
  */
@@ -194,6 +194,16 @@ class USBSID_Manager {
     void ResetRingBufferAll(void);
     void RestartRingBufferAll(void);
 
+#ifdef USBSID_HARDSID
+    /* Milliseconds of writes a HardSID buffers, also its latency, 20 or more
+     * Used by following OpenAll(), 0 for the default of 60 */
+    void SetHardSIDBuffer(int ms) { hardsid_buffer_ms_ = ms; }
+
+    /* Milliseconds a HardSID has buffered above (below when negative) its
+     * buffer setting, see HardSID_Class::Lead(). 0 unless it is the only open board */
+    double HardSIDLead(void);
+#endif /* USBSID_HARDSID */
+
   private:
     std::vector<std::unique_ptr<USBSID_NS::USBSID_Class>> devices_;
     std::vector<BoardInfo> boards_;
@@ -207,6 +217,7 @@ class USBSID_Manager {
       std::vector<int> chips;  /* Chip of each local slot */
     };
     std::vector<HardSIDBoard> hardsids_;  /* Board index devices_.size() and up */
+    int hardsid_buffer_ms_ = 0;
 
     void OpenHardSID(const std::string & serial, int (&count)[2]);
     HardSIDBoard * HardSIDOf(int logical_sid);

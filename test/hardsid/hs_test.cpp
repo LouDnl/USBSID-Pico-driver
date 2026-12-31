@@ -179,6 +179,32 @@ static void TestOpen(void)
 }
 
 /* Play one tune and compare all writes */
+/* A caller that follows the device clock needs no stretched delays */
+static void Paced(int product)
+{
+  sim.product = product;
+  USBSID_Manager m;
+  m.SetHardSIDBuffer(60);
+  if (!m.OpenAll({product == 0x8581 ? "hardsid:uplay" : "hardsid:4u:2"})) return Check(false, "open");
+  Check(m.HardSIDLead() == 0, "no lead before playback");
+  m.SetClockRateAll(HS_CLOCK_HZ, false);
+  double at = SimNow(), low = 0, high = 0;
+  for (int frame = 0; frame < 50 * 12; frame++) {
+    for (int i = 0; i < 10; i++) m.WriteRingCycled(0, 2, (uint8_t)(frame + i), i == 0 ? 20000 - 9 * 12 - 1 : 11);
+    const double lead = m.HardSIDLead();
+    if (frame > 50 * 6) { low = std::min(low, lead); high = std::max(high, lead); }
+    at += 0.020 / 0.997 + std::max(-100.0, std::min(100.0, lead * 10)) * 1e-6;
+    Sleep(at - SimNow());
+  }
+  const HardSID_Class::Stats st = m.hardsids_[0].dev->GetStats();
+  char info[128];
+  std::snprintf(info, sizeof(info), "lead %.1f to %.1f ms, stretch %.4f, starts %u, underruns %u", low, high, st.stretch, st.starts, st.underruns);
+  Check(low > -15 && high < 15, "buffer level follows the device clock", info);
+  Check(st.starts == 1 && st.underruns == 0, "no gap with a 60 ms buffer", info);
+  Sleep(0.4);
+  Check(m.HardSIDLead() == 0, "no lead after playback");
+}
+
 static void Tempo(double seconds, int per_frame, double speed, int cushion, double stretch, bool want_drain)
 {
   HardSID_Class hs;
@@ -421,6 +447,8 @@ int main(int argc, char ** argv)
     {"slow", [] { Tempo(14, 10, 0.988, 200, 0.015, false); }},
     {"nostretch", [] { Tempo(14, 10, 0.988, 200, 0, true); }},
     {"fast", [] { Tempo(12, 10, 1.005, 200, 0.015, false); }},
+    {"paced", [] { Paced(0x8580); }},
+    {"paceduplay", [] { Paced(0x8581); }},
     {"dense", [] { Tempo(12, 96, 0.995, 200, 0.015, false); }},
     {"pause", TestPause}, {"reset", TestReset}, {"stall", TestStall}, {"unplug", TestUnplug},
     {"pressure", TestPressure}, {"mute", TestMute}, {"manager", TestManager}, {"uplay", TestUplay},

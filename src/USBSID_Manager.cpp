@@ -144,6 +144,7 @@ void USBSID_Manager::OpenHardSID(const std::string & serial, int (&count)[2])
   HardSID_Class::Settings settings;
   settings.model = uplay ? HS_UPLAY : HS_4U;
   settings.socket = uplay ? chosen[0] : 0;
+  if (hardsid_buffer_ms_ > 0) settings.cushion_ms = hardsid_buffer_ms_;
   HardSIDBoard board;
   if (uplay) board.chips.push_back(0);
   else board.chips = chosen;
@@ -158,6 +159,11 @@ void USBSID_Manager::OpenHardSID(const std::string & serial, int (&count)[2])
   info.numsids = (int)board.chips.size();
   boards_.push_back(info);
   hardsids_.push_back(std::move(board));
+}
+
+double USBSID_Manager::HardSIDLead(void)
+{
+  return devices_.empty() && hardsids_.size() == 1 ? hardsids_[0].dev->Lead() : 0;
 }
 
 USBSID_Manager::HardSIDBoard * USBSID_Manager::HardSIDOf(int logical_sid)

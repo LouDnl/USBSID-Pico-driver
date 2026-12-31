@@ -129,7 +129,7 @@ mgr.OpenAll(serials);                        // all USBSID-Pico boards, then a 4
 | `FirmwareVersionInt()`, `GetStereo()` | `-1` |
 | `RefreshBoardInfo()` | `false` |
 | `WriteRing()` | Cycle value 0: plain writes play 6 or more cycles apart |
-| `WriteRingCycled()`, `WriteRingCycledN()` | Block while about 400 ms of writes are queued |
+| `WriteRingCycled()`, `WriteRingCycledN()` | Block while about two buffers of writes are queued, 120 ms by default |
 | `Read()`, `ReadMulti()` | Last written value, the devices have no SID reads. `0` for a block without a socket |
 | `ReadCached()` (`USBSID_SID_STREAM`) | `-1` |
 | `StreamStartAll()` (`USBSID_SID_STREAM`) | HardSIDs are skipped and not counted |
@@ -155,12 +155,24 @@ The manager adds one cycle, which a USBSID-Pico spends on its own. Writes closer
 
 ## Latency
 
-A thread buffers writes before playback starts: 200 ms (`Settings::cushion_ms`, adjustable only on `HardSID_Class`).
+A thread buffers writes before playback starts, 60 ms by default. Set another value with `SetHardSIDBuffer(ms)` before `OpenAll()`, or `Settings::cushion_ms` on `HardSID_Class`. Raise it when playback has gaps.
 
-- Playback starts within about 200 ms after the first write. A caller that keeps real time hears its writes about 200 ms late.
+- Playback starts within about 60 ms after the first write. A caller that keeps real time hears its writes about 60 ms late.
 - A USBSID-Pico playing alongside is not synchronized and plays earlier.
 - A pause without writes runs the device empty, buffering starts over with the following write.
 - A caller clock slightly off device clock drains or fills the buffer. Delays are stretched by at most 1.5 percent to keep it level.
+
+## Following the device clock
+
+A caller can let the device set its pace, delays are not stretched then. `HardSIDLead()` returns milliseconds buffered above the setting, negative below it. Move each frame deadline by a small part of it:
+
+```cpp
+double shift_us = manager.HardSIDLead() * 10.0;             // 1 percent per frame
+shift_us = std::max(-100.0, std::min(100.0, shift_us));     // at most 0.5 percent of a PAL frame
+next_frame += std::chrono::microseconds((int)shift_us);
+```
+
+It returns `0` while nothing plays, and when a USBSID-Pico or second HardSID is open too: those have clocks of their own.
 
 ## Tune clock
 
@@ -193,7 +205,7 @@ hs.Close();
 | `Model model` | `HS_4U` | `HS_4U` or `HS_UPLAY` |
 | `int socket` | `0` | UPlay: socket to play on, `0` or `1`. Unused on a 4U |
 | `uint32_t clock_hz` | `HS_PAL_HZ` | Clock of the tune. Also defined: `HS_NTSC_HZ`, `HS_CLOCK_HZ` (1 MHz, no rescaling) |
-| `int cushion_ms` | `200` | Writes buffered before playback starts, also the latency. Minimum 20 |
+| `int cushion_ms` | `60` | Writes buffered before playback starts, also the latency. Minimum 20 |
 | `double max_stretch` | `0.015` | Limit of tempo correction, `0` disables it |
 
 ## Methods
@@ -209,6 +221,7 @@ hs.Close();
 | `bool Write(int chip, uint8_t reg, uint8_t val, uint32_t cycles)` | Queue a write. `chip` is `0` to `3` (socket number - 1) on a 4U, `0` on a UPlay. `reg` is `0x00` to `0x18`. `cycles` is the time since previous write. Writes to other chips or registers are dropped, their delay is kept. Blocks while more than two cushions wait to be played, returns `false` for a lost device |
 | `bool HasRoom(void)` | `false` when the following `Write()` blocks |
 | `uint8_t Read(int chip, uint8_t reg)` | Last written value |
+| `double Lead(void)` | Milliseconds buffered above `cushion_ms`, negative below it, smoothed. `0` while nothing plays. See [Following the device clock](#following-the-device-clock) |
 | `void Reset(void)` | Clear all chips behind queued writes |
 | `void SetMuted(bool muted)` | Hold volume of all chips at 0, unmute restores it |
 | `void SetClock(uint32_t clock_hz)` | Clock for following writes. Ignored when not open |

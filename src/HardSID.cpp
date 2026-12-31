@@ -224,6 +224,12 @@ std::string HardSID_Class::Error(void)
   return error_;
 }
 
+double HardSID_Class::Lead(void)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  return open_ ? lead_ms_ : 0;
+}
+
 HardSID_Class::Stats HardSID_Class::GetStats(void)
 {
   std::lock_guard<std::mutex> lock(mutex_);
@@ -482,6 +488,8 @@ bool HardSID_Class::Feed(void)
       last_send_ = Now();
     } else if (dry_at_ <= now) {
       idle_ = true;
+      std::lock_guard<std::mutex> lock(mutex_);
+      lead_ms_ = 0;
     }
   }
   return true;
@@ -561,6 +569,7 @@ void HardSID_Class::Level(void)
   stream_.SetStretch(stretch);
   std::lock_guard<std::mutex> lock(mutex_);
   stats_.buffered_ms = level_ * 1000;
+  lead_ms_ = idle_ ? 0 : (level_ - cushion) * 1000;
   stats_.stretch = stretch;
 }
 
