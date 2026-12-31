@@ -125,7 +125,7 @@ mgr.OpenAll(serials);                        // all USBSID-Pico boards, then a 4
 |---|---|
 | `Board(i)` | `nullptr`. C interface: `board_USBSIDMgr()` returns `NULL` |
 | `Boards()` | `serial` is the entry, `numsids` counts sockets. `fmoplsid` and `pcbversion` are `-1`, `socketconfig_valid` is `false` |
-| `LogicalMap()` | `sid_type` is `0` (unknown) |
+| `LogicalMap()` | `sid_type` and `socket` are `0` (unknown), chosen sockets are in the device entry |
 | `FirmwareVersionInt()`, `GetStereo()` | `-1` |
 | `RefreshBoardInfo()` | `false` |
 | `WriteRing()` | Cycle value 0: plain writes play 6 or more cycles apart |

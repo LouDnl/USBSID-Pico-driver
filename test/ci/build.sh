@@ -47,7 +47,7 @@ case "$TARGET" in
     SRC_DIR="$ROOT/src"
     WARN="-Wall -Wextra -Werror"
     C_TESTS="c_api_test.c"
-    CXX_TESTS="cpp_api_test.cpp"
+    CXX_TESTS="cpp_api_test.cpp logical_map_test.cpp"
     NOEXC_STD="c++11"
     ;;
   vice)
@@ -55,7 +55,7 @@ case "$TARGET" in
     SRC_DIR="$ROOT/libusbsiddrv-vice"
     WARN="-Wall -Wextra -Werror"
     C_TESTS="c_api_test.c vice_c_api_test.c"
-    CXX_TESTS="cpp_api_test.cpp"
+    CXX_TESTS="cpp_api_test.cpp logical_map_test.cpp"
     # VICE configure falls back to -std=c++11 on older compilers
     NOEXC_STD="c++11"
     ;;
