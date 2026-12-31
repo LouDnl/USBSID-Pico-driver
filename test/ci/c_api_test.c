@@ -84,6 +84,10 @@ int main(void)
   check(playermute_USBSID(NULL, 1, 1, true) == -1, "playermute NULL");
   check(playertime_USBSID(NULL) == -1, "playertime NULL");
   check(!playermuted_USBSID(NULL, cfg), "playermuted NULL");
+  check(strcmp(chiptypename_USBSID(0), "MOS") == 0, "chiptypename");
+  check(strcmp(chiptypename_USBSID(-1), "Unknown") == 0, "chiptypename out of range");
+  check(strcmp(sidtypename_USBSID(3), "6581") == 0, "sidtypename");
+  check(strcmp(sidtypename_USBSID(-1), "Unknown") == 0, "sidtypename out of range");
   close_USBSID(NULL);
 
   /* Unopened handle */
@@ -166,6 +170,7 @@ int main(void)
   check(!getboardinfo_USBSIDMgr(mgr, 0, &board), "mgr boardinfo");
   check(getfirmwareversionint_USBSIDMgr(mgr, 0) == -1, "mgr firmwareversionint out of range");
   check(!getlogicalslot_USBSIDMgr(mgr, 0, &slot), "mgr logicalslot");
+  check(getslotsocket_USBSIDMgr(mgr, 0) == -1, "mgr slotsocket");
   check(board_USBSIDMgr(NULL, 0) == NULL, "mgr board NULL");
   check(board_USBSIDMgr(mgr, 0) == NULL, "mgr board out of range");
   check(board_USBSIDMgr(mgr, -1) == NULL, "mgr board negative");

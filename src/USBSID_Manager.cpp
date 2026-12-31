@@ -202,7 +202,7 @@ void USBSID_Manager::BuildLogicalMap(void)
       /* No usable socket config reply for this board
        * Fall back to its flat SID count with an unknown type */
       for (int n = 0; n < board.numsids; n++) {
-        logical_map_.push_back({(int)b, n, 0});
+        logical_map_.push_back({(int)b, n, 0, 0});
       }
       continue;
     }
@@ -212,16 +212,16 @@ void USBSID_Manager::BuildLogicalMap(void)
     const bool mirrored = (cfg[10] & 0x1) != 0;
 
     /* Every configured SID in socket order, with its firmware id */
-    struct Found { int id; int type; };
+    struct Found { int id; int type; int socket; };
     std::vector<Found> found;
     for (int socket = 1; socket <= 2; socket++) {
       int n = dev->USBSID_GetSocketNumSIDS(socket, board.socketconfig);
       if (n <= 0) continue;
       const uint8_t ids = cfg[(socket == 1) ? 8 : 9];
-      found.push_back({ids & 0xF, dev->USBSID_GetSocketSIDType1(socket, board.socketconfig)});
+      found.push_back({ids & 0xF, dev->USBSID_GetSocketSIDType1(socket, board.socketconfig), socket});
       if (n == 2) {
         found.push_back({(ids >> 4) & 0xF,
-                         dev->USBSID_GetSocketSIDType2(socket, board.socketconfig)});
+                         dev->USBSID_GetSocketSIDType2(socket, board.socketconfig), socket});
       }
     }
 
@@ -236,19 +236,19 @@ void USBSID_Manager::BuildLogicalMap(void)
     }
     if (!ids_valid) {
       for (size_t n = 0; n < found.size(); n++) {
-        logical_map_.push_back({(int)b, (int)n, found[n].type});
+        logical_map_.push_back({(int)b, (int)n, found[n].type, found[n].socket});
       }
       continue;
     }
 
     /* In id order, a mirrored id (two sockets on one address) is one slot
-     * A write to it reaches both, first socket's type is used */
+     * A write to it reaches both, first socket's type and socket are used */
     std::stable_sort(found.begin(), found.end(),
                      [](const Found &x, const Found &y) { return x.id < y.id; });
     int last_id = -1;
     for (const Found &f : found) {
       if (f.id == last_id) continue;
-      logical_map_.push_back({(int)b, f.id, f.type});
+      logical_map_.push_back({(int)b, f.id, f.type, f.socket});
       last_id = f.id;
     }
   }

@@ -173,6 +173,8 @@ extern "C" {
   int getsocketchiptype_USBSID(USBSIDitf, int socket, uint8_t *cfg);
   int getsocketsidtype1_USBSID(USBSIDitf, int socket, uint8_t *cfg);
   int getsocketsidtype2_USBSID(USBSIDitf, int socket, uint8_t *cfg);
+  const char *chiptypename_USBSID(int chip_type);  /* display name of a ChipType, "Unknown" if out of range, needs no handle */
+  const char *sidtypename_USBSID(int sid_type);    /* display name of a SIDType, "Unknown" if out of range, needs no handle */
 
   /* Helpers */
   bool initialised_USBSID(USBSIDitf);

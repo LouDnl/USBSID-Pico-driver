@@ -83,11 +83,13 @@ class USBSID_Manager {
      * (0 unknown, 1 N/A, 2 MOS8580, 3 MOS6581, 4 FMopl)
      * local_slot is the SID number on its board, 0 based, as assigned by its config (its SID id)
      * local_slot * 0x20 is the register block that a board routes to that SID
+     * socket is the socket (1 or 2) that holds the SID, a mirrored SID names its first socket, 0 if unknown
      * Slots of a board are listed in that order, following flipped/mixed socket presets */
     struct LogicalSlot {
       int board_index;
       int local_slot;
       int sid_type;
+      int socket;
     };
 
     USBSID_Manager() = default;

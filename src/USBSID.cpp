@@ -450,6 +450,28 @@ int USBSID_Class::USBSID_GetSocketSIDType2(int socket, uint8_t socket_config[])
   }
 };
 
+/* Display names in ChipType order */
+static const char * const chip_type_names[] = {
+  "MOS", "Unknown", "SKPico", "ARMSID", "ARM2SID", "FPGASID",
+  "RedipSID", "PDSID", "BackSID", "SIDEmu", "TESID"
+};
+static_assert(sizeof(chip_type_names) / sizeof(chip_type_names[0]) == CHIP_COUNT,
+              "every ChipType needs a name");
+
+const char* USBSID_Class::USBSID_ChipTypeName(int chip_type)
+{
+  return (chip_type >= 0 && chip_type < CHIP_COUNT) ? chip_type_names[chip_type] : "Unknown";
+};
+
+/* Display names in SIDType order: 0 = unknown, 1 = N/A, 2 = MOS8580, 3 = MOS6581, 4 = FMOpl */
+static const char * const sid_type_names[] = { "Unknown", "N/A", "8580", "6581", "FMOpl" };
+
+const char* USBSID_Class::USBSID_SIDTypeName(int sid_type)
+{
+  const int count = (int)(sizeof(sid_type_names) / sizeof(sid_type_names[0]));
+  return (sid_type >= 0 && sid_type < count) ? sid_type_names[sid_type] : "Unknown";
+};
+
 /**
  * @brief Read the READ_CONFIG reply and check its markers, returns 64 or -1
  *
