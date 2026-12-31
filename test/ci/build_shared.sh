@@ -20,7 +20,8 @@
 #
 # Archive layout: lib/ (or bin/ on Windows), include/ (public headers and
 # usbsid_protocol.h), lib/pkgconfig/usbsiddrv.pc (Linux, macOS), LICENSE,
-# LICENSE-EXCEPTION, README.md, VERSION.
+# LICENSE-EXCEPTION, README.md, VERSION. Windows adds LICENSE-libusb and, if its
+# DLL is bundled, LICENSE-libwinpthread.
 #
 # Every public symbol is exported: sources use default symbol visibility and
 # no export macros, MinGW exports all symbols of a DLL built that way.
@@ -167,6 +168,10 @@ case "$OS" in
     # libusb is LGPL, ship its license text with the bundled DLL
     if [ -f "$PREFIX/share/licenses/libusb/COPYING" ]; then
       cp "$PREFIX/share/licenses/libusb/COPYING" "$PKG/LICENSE-libusb"
+    fi
+    # libwinpthread is MIT and BSD-3-Clause, both require their text with the DLL
+    if [ -f "$PKG/bin/libwinpthread-1.dll" ]; then
+      cp "$PREFIX/share/licenses/libwinpthread/COPYING" "$PKG/LICENSE-libwinpthread"
     fi
     ;;
 esac
