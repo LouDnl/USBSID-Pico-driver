@@ -49,6 +49,8 @@ make -s install DESTDIR="$OUT_DIR/root"
 STAGE="$OUT_DIR/root$PREFIX"
 sed -i '' "s|^prefix=.*|prefix=$STAGE|" "$STAGE/lib/pkgconfig/libusb-1.0.pc"
 lipo "$STAGE/lib/libusb-1.0.dylib" -verify_arch arm64
+# License text in the prefix root, same place as Homebrew
+cp "$OUT_DIR/libusb-$VERSION/COPYING" "$STAGE/COPYING"
 
 cat >> "${GITHUB_ENV:-/dev/stdout}" <<VARS
 CMAKE_OSX_ARCHITECTURES=arm64

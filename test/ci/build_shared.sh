@@ -20,8 +20,8 @@
 #
 # Archive layout: lib/ (or bin/ on Windows), include/ (public headers and
 # usbsid_protocol.h), lib/pkgconfig/usbsiddrv.pc (Linux, macOS), LICENSE,
-# LICENSE-EXCEPTION, README.md, VERSION. Windows adds LICENSE-libusb and, if its
-# DLL is bundled, LICENSE-libwinpthread.
+# LICENSE-EXCEPTION, README.md, VERSION. macOS and Windows add LICENSE-libusb,
+# Windows also LICENSE-libwinpthread if its DLL is bundled.
 #
 # Every public symbol is exported: sources use default symbol visibility and
 # no export macros, MinGW exports all symbols of a DLL built that way.
@@ -133,6 +133,8 @@ case "$OS" in
     # Install name of a cross built libusb is no path on this machine
     cp -L "$(pkg-config --variable=libdir libusb-1.0)/$(basename "$DEP")" "$PKG/lib/libusb-1.0.dylib"
     chmod u+w "$PKG/lib/libusb-1.0.dylib"
+    # libusb is LGPL, ship its license text with the bundled dylib
+    cp "$(pkg-config --variable=prefix libusb-1.0)/COPYING" "$PKG/LICENSE-libusb"
     install_name_tool -id @loader_path/libusb-1.0.dylib "$PKG/lib/libusb-1.0.dylib"
     install_name_tool -change "$DEP" @loader_path/libusb-1.0.dylib "$LIB"
     # install_name_tool invalidates signatures, arm64 refuses unsigned code
