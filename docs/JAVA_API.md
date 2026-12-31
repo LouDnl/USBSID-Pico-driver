@@ -20,11 +20,11 @@ Java driver for USBSID-Pico boards, in [java/usbsid-usb-driver-library-java](../
 <dependency>
   <groupId>usbsid</groupId>
   <artifactId>usbsid-usb-driver-library-java</artifactId>
-  <version>1.3.1</version>
+  <version>1.3.4</version>
 </dependency>
 ```
 
-Version `1.3.1` is `<version>` in `pom.xml` at time of writing. The artifact is not on Maven Central. Install a release into the local repository:
+Version `1.3.4` is `<version>` in `pom.xml` at time of writing. The artifact is not on Maven Central. Install a release into the local repository:
 
 ```shell
 mvn install:install-file -Dfile=usbsid-usb-driver-library-java-<version>.jar \
@@ -33,7 +33,7 @@ mvn install:install-file -Dfile=usbsid-usb-driver-library-java-<version>.jar \
 
 Or build from source in `java/usbsid-usb-driver-library-java` with `mvn clean install`.
 
-Release: push a tag `java-v<version>` (for example `java-v1.3.1`, also `java-v1.2`). Workflow [release-java.yml](../.github/workflows/release-java.yml) builds, tests and publishes `usbsid-usb-driver-library-java-<version>.jar`, `usbsid-usb-driver-library-java-<version>.pom` (the dependency reduced POM) and `SHA256SUMS` on a GitHub release. The tag version must equal `<version>` in `pom.xml`, or packaging fails. C/C++ driver tags (`v<x.y.z>`) are separate.
+Release: push a tag `java-v<version>` (for example `java-v1.3.4`, also `java-v1.2`). Workflow [release-java.yml](../.github/workflows/release-java.yml) builds, tests and publishes `usbsid-usb-driver-library-java-<version>.jar`, `usbsid-usb-driver-library-java-<version>.pom` (the dependency reduced POM) and `SHA256SUMS` on a GitHub release. The tag version must equal `<version>` in `pom.xml`, or packaging fails. C/C++ driver tags (`v<x.y.z>`) are separate.
 
 The jar is shaded but excludes `org/**` and `javax/usb/**`. usb4java and the javax.usb API are not inside it. Resolve them through the `.pom` (Maven, Gradle) or add them to your classpath.
 
