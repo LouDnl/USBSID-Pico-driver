@@ -72,6 +72,23 @@ jobs:
         if: steps.jar.outcome == 'success'
         run: bash test/ci/package.sh java pom release
 
+      # Driver setup text (udev rules, Zadig) lives in the firmware repository
+      - name: Checkout USBSID-Pico
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: usbsid/USBSID-Pico
+          ref: dev
+          path: usbsid-pico
+
+      - name: Make the driver setup PDF
+        id: pdf
+        continue-on-error: true
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y ruby-asciidoctor-pdf
+          bash usbsid-pico/doc/make-pdf.sh release drivers
+
       # One checksum file for every staged file
       - name: Checksum release files
         working-directory: release
@@ -84,6 +101,7 @@ jobs:
           SOURCE_TAG: ${{ steps.vars.outputs.tag }}
           NATIVE_RESULT: ${{ needs.build_native.result }}
           JAVA_RESULT: ${{ needs.build_java.result }}
+          PDF_RESULT: ${{ steps.pdf.outcome }}
         run: |
           # Previous tag, Java tags included, or whole history the first time round
           PREV=$(git tag --sort=-version:refname | grep -vx "$SOURCE_TAG" | head -n 1 || true)
@@ -98,6 +116,10 @@ jobs:
             fi
             if [ "$JAVA_RESULT" != "success" ]; then
               echo "**One or more Java builds failed, JAR and POM may be missing.**"
+              echo
+            fi
+            if [ "$PDF_RESULT" != "success" ]; then
+              echo "**The driver setup PDF failed to build and is missing.**"
               echo
             fi
             echo "**C/C++ commits in this tagged build:**"

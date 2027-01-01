@@ -54,6 +54,21 @@ jobs:
       - name: Package JAR and POM
         run: bash test/ci/package.sh java "${{ steps.version.outputs.version }}" release
 
+      # Driver setup text (udev rules, Zadig) lives in the firmware repository
+      - name: Checkout USBSID-Pico
+        uses: actions/checkout@v5
+        with:
+          repository: LouDnl/USBSID-Pico
+          ref: dev
+          path: usbsid-pico
+
+      - name: Make the driver setup PDF
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y ruby-asciidoctor-pdf
+          bash usbsid-pico/doc/make-pdf.sh release drivers
+          cd release && sha256sum drivers.pdf >> SHA256SUMS
+
       - name: Generate release notes
         env:
           TAG: ${{ steps.version.outputs.tag }}
@@ -65,6 +80,7 @@ jobs:
             echo
             echo "- \`usbsid-usb-driver-library-java-*.jar\`: driver library"
             echo "- \`usbsid-usb-driver-library-java-*.pom\`: dependency reduced POM, for a local Maven install"
+            echo "- \`drivers.pdf\`: driver setup on Linux (udev rules) and Windows (Zadig)"
             echo
             echo "**Commits in this release:**"
             if [ -n "$PREV" ]; then
@@ -81,7 +97,7 @@ jobs:
           tag: ${{ steps.version.outputs.tag }}
           name: Java driver ${{ steps.version.outputs.tag }}
           bodyFile: release_notes.md
-          artifacts: 'release/*.jar,release/*.pom,release/SHA256SUMS'
+          artifacts: 'release/*.jar,release/*.pom,release/*.pdf,release/SHA256SUMS'
           prerelease: false
           makeLatest: 'false'
           allowUpdates: true

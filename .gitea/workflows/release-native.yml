@@ -132,6 +132,20 @@ jobs:
           pattern: lib-*
           merge-multiple: true
 
+      # Driver setup text (udev rules, Zadig) lives in the firmware repository
+      - name: Checkout USBSID-Pico
+        uses: actions/checkout@v4
+        with:
+          repository: usbsid/USBSID-Pico
+          ref: dev
+          path: usbsid-pico
+
+      - name: Make the driver setup PDF
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y ruby-asciidoctor-pdf
+          bash usbsid-pico/doc/make-pdf.sh release drivers
+
       - name: Checksums
         run: |
           cd release
@@ -150,6 +164,7 @@ jobs:
             echo "- \`USBSID-Pico-driver-src-*\`: \`src/\`, C++ driver, C interface and multiboard manager"
             echo "- \`USBSID-Pico-driver-vice-*\`: \`src/\` sources with the VICE build files from \`libusbsiddrv-vice/\`"
             echo "- \`USBSID-Pico-driver-lib-<platform>-*\`: prebuilt shared library with headers and pkg-config file (Linux, macOS), platforms linux-x86_64, macos-arm64, macos-x86_64, windows-x86_64 (DLL, import library, bundled libusb)"
+            echo "- \`drivers.pdf\`: driver setup on Linux (udev rules) and Windows (Zadig)"
             echo
             echo "**Commits in this release:**"
             if [ -n "$PREV" ]; then
