@@ -324,6 +324,7 @@ public class USBSIDDevice {
       ep_in = iface.getUsbEndpoint(US_EPIN);
       pipe_in = ep_in.getUsbPipe();
       pipe_in.open();
+      drainInX();  /* Drop replies left by an earlier process */
       us_openedSerial = readStringX(xdevice, true);
       us_isOpen = true;
     }
@@ -638,6 +639,28 @@ public class USBSIDDevice {
       return irp.isComplete() && !irp.isUsbException();
     }
 
+    /* Discard stale IN data, short timeout. Reads through libusb: an empty pipe
+       read only aborts after the usb4java-javax timeout (default 5 s). Call
+       without a pending IN submission. */
+    private static void drainInX()
+    {
+      try {
+        final DeviceHandle handle = usbxHandle(xdevice);
+        final byte ep = ep_in.getUsbEndpointDescriptor().bEndpointAddress();
+        final ByteBuffer junk = ByteBuffer.allocateDirect(128);
+        for (int i = 0; i < 8; i++) {
+          final int r = LibUsb.bulkTransfer(handle, ep, junk, IntBuffer.allocate(1), 15);
+          if (r == LibUsb.ERROR_PIPE || r == LibUsb.ERROR_OVERFLOW) {
+            LibUsb.clearHalt(handle, ep);
+            continue;
+          }
+          if (r != LibUsb.SUCCESS) break;  /* Timeout: nothing left */
+        }
+      } catch (ReflectiveOperationException | RuntimeException e) {
+        logger.warning("[USBSID] Dropping stale replies failed: " + e);
+      }
+    }
+
     /* Returns the received bytes, at most len, null on timeout or disconnect */
     private static byte[] syncReadX(byte[] buffer, int len, int timeout_ms)
       throws UsbException
@@ -652,9 +675,13 @@ public class USBSIDDevice {
         if (!irp.isComplete()) pipe_in.abortAllSubmissions();
         if (!irp.isComplete() || (irp.getUsbException() instanceof UsbAbortException)) {
           logger.warning("[USBSID] No reply within " + timeout_ms + " ms");
+          drainInX();  /* Drop a late reply */
           return null;
         }
-        if (irp.isUsbException()) throw irp.getUsbException();
+        if (irp.isUsbException()) {
+          drainInX();
+          throw irp.getUsbException();
+        }
         return Arrays.copyOf(data, Math.min(irp.getActualLength(), len));
       } catch (UsbDisconnectedException UDE) {
         logger.info("[USBSID] was already disconnected");
@@ -1271,6 +1298,15 @@ public class USBSIDDevice {
     final java.lang.reflect.Method value = id.getClass().getMethod(getter);
     value.setAccessible(true);
     return ((Number) value.invoke(id)).intValue();
+  }
+
+  /* Return libusb handle of a usb4java-javax device, opens it when closed */
+  static DeviceHandle usbxHandle(Object dev)
+    throws ReflectiveOperationException
+  {
+    final java.lang.reflect.Method open = dev.getClass().getMethod("open");
+    open.setAccessible(true);
+    return (DeviceHandle) open.invoke(dev);
   }
 
   /* Close usb4java-javax device, no-op without open handle */
